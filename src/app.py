@@ -45,7 +45,7 @@ import telemetry
 import updater
 from i18n import T
 
-VERSION = "2.3.9"
+VERSION = "2.4.1"
 TABS = {"home": T("Ontdekken"), "live": T("Live TV"), "guide": T("TV-gids"), "movie": T("Films"), "series": T("Series"),
         "favorites": T("Favorieten"), "downloads": T("Downloads"), "settings": T("Instellingen")}
 SAFE_MODE = False
@@ -1003,8 +1003,12 @@ class Zono:
             pill.pack(anchor="w", padx=S(16), pady=1)
             self.nav[key] = pill
 
+        separators = []
+
         def separator(parent):
-            tk.Frame(parent, bg=LINE, height=1).pack(fill="x", padx=S(26), pady=S(10))
+            line = tk.Frame(parent, bg=LINE, height=1)
+            line.pack(fill="x", padx=S(26), pady=S(10))
+            separators.append(line)
 
         item(side, "home", "home")
         item(side, "live", "live")
@@ -1018,12 +1022,14 @@ class Zono:
         item(side, "phone", "phone", T("Op je telefoon"), lambda: self.open_share())
 
         bottom = tk.Frame(side, bg=SIDE)
-        bottom.pack(side="bottom", fill="x", pady=(0, S(14)))
+        # packed before the logo: in a low window the top list gives way, never Settings or the profile
+        bottom.pack(side="bottom", fill="x", pady=(0, S(14)), before=logo)
         self.update_slot = tk.Frame(bottom, bg=SIDE)  # "Update klaar · Herstarten" appears here
         self.update_slot.pack(fill="x")
         separator(bottom)
         item(bottom, "source", "wifi", T("Provider koppelen"), self.configure_source)
         item(bottom, "settings", "gear")
+        item(bottom, "updates", "refresh", T("Updates zoeken"), lambda: self.check_update(quiet=False))
         separator(bottom)
         chip = tk.Frame(bottom, bg=SIDE, padx=S(12), pady=S(6), cursor="hand2")
         chip.pack(fill="x", padx=S(16))
@@ -1040,6 +1046,19 @@ class Zono:
         ui.bind_hover(chip, lambda: ui.set_bg(chip, "#1a1a21"), lambda: ui.set_bg(chip, SIDE))
         ui.bind_click(chip, lambda: self.show_profiles())
         self.sidebar = side
+
+        def fit(event=None):
+            """Low window (small laptop, 125 % scaling): tighter spacing so every button still fits."""
+            if event is not None and event.widget is not side:
+                return
+            compact = side.winfo_height() < S(800)
+            if getattr(self, "sidebar_compact", None) == compact:
+                return
+            self.sidebar_compact = compact
+            logo.pack_configure(pady=(S(14), S(10)) if compact else (S(26), S(22)))
+            for line in separators:
+                line.pack_configure(pady=S(4) if compact else S(10))
+        side.bind("<Configure>", fit, add="+")
 
     def wheel(self, event, delta=None):
         delta = event.delta if delta is None else delta
@@ -2606,7 +2625,7 @@ class Zono:
             return
         if self.update_state in ("checking", "downloading", "ready"):
             if self.update_state == "ready" and not quiet:
-                self.toast(T("Update {} staat klaar · klik op Herstarten").format(self.update_info["version"]), "refresh")
+                self.update_sheet()  # asked for it: show what the update brings, with "Nu herstarten"
             return
         self.update_state = "checking"
         self.refresh_update_status()
@@ -2994,6 +3013,11 @@ class Zono:
         self.run(work, done, lambda _: None)
 
     def refresh_update_status(self, error=None):
+        button = getattr(self, "nav", {}).get("updates")
+        if button is not None and button.winfo_exists():
+            checking = self.update_state in ("checking", "downloading")
+            button.update_pill(text=T("Zoeken…") if checking else T("Updates zoeken"))
+            button.set_enabled(not checking)
         holder = getattr(self, "update_status", None)
         if holder is None or not holder.winfo_exists():
             return

@@ -1,5 +1,9 @@
 # Wijzigingen
 
+## 2.4.1
+- Nieuwe knop "Updates zoeken" in de zijbalk, onder Instellingen: kijkt meteen of er een nieuwe Zono is. Staat er al een update klaar, dan opent de knop meteen het venster met "Nu herstarten".
+- Versienummer hoger dan de proefversie 2.4.0, zodat ook pc's met 2.4.0 deze update automatisch krijgen.
+
 ## 2.3.9
 Stabiliteit (Windows).
 - Bestanden overleven een crash of stroomonderbreking: je bibliotheek, favorieten, "Verder kijken" en profielen worden eerst volledig naar de schijf geschreven, en de vorige versie blijft als reserve bewaard. Is een bestand toch beschadigd, dan gebruikt Zono de reserve in plaats van je provider te vergeten.

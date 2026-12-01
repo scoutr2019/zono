@@ -179,6 +179,41 @@ class Smoke(unittest.TestCase):
             self.pump(0.25)
         self.assert_clean("scrolling")
 
+    def test_8b_updates_button(self):
+        """Sidebar button under Settings: shows it is searching, and opens the restart panel when an update is ready."""
+        z = self.zono
+        button = z.nav["updates"]
+        z.update_state = "checking"
+        z.refresh_update_status()
+        self.assertFalse(button.enabled)
+        z.update_info, z.update_state = {"version": "9.9.9", "notes": "- Test"}, "ready"
+        z.refresh_update_status()
+        self.assertTrue(button.enabled)
+        os.environ["ZONO_TEST_UPDATER"] = "1"  # from source Zono normally skips updates
+        try:
+            button.fire()
+        finally:
+            os.environ.pop("ZONO_TEST_UPDATER", None)
+        self.pump(0.4)
+        self.assertTrue(z.sheet_close, "the update panel should open")
+        z.sheet_close()
+        z.update_info, z.update_state = None, "idle"
+        z.refresh_update_status()
+        self.pump(0.3)
+        self.assert_clean("updates button")
+
+    def test_8c_sidebar_fits_a_low_window(self):
+        """Smallest window Zono allows: Settings, Updates and the profile stay on screen."""
+        self.root.minsize(1, 1)
+        self.root.geometry(f"1280x{self.app.S(640)}")
+        self.pump(0.6)
+        bottom = self.root.winfo_rooty() + self.root.winfo_height()
+        for key in ("settings", "updates"):
+            widget = self.zono.nav[key]
+            self.assertLessEqual(widget.winfo_rooty() + widget.winfo_height(), bottom, key)
+        self.root.geometry("1360x860")
+        self.pump(0.4)
+
     def test_9_errors_are_caught(self):
         """The check itself works: an error inside a Tk callback is written to the log."""
         self.root.after(1, lambda: 1 / 0)
