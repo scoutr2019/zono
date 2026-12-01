@@ -1,5 +1,17 @@
 # Wijzigingen
 
+## 2.3.9
+Stabiliteit (Windows).
+- Bestanden overleven een crash of stroomonderbreking: je bibliotheek, favorieten, "Verder kijken" en profielen worden eerst volledig naar de schijf geschreven, en de vorige versie blijft als reserve bewaard. Is een bestand toch beschadigd, dan gebruikt Zono de reserve in plaats van je provider te vergeten.
+- Een beschadigd bestand met favorieten en voortgang laat je bibliotheek en provider niet meer verdwijnen.
+- Afsluiten lukt altijd: als een stream niet wil stoppen, gaat het venster toch dicht en worden opnames en voortgang toch bewaard.
+- Windows afsluiten of afmelden met Zono open telt niet meer als crash (geen onnodige "veilige start").
+- Kies je bij het afsluiten "Nee" (opname of download bezig), dan blijft Zono echt bewaakt.
+- Harde crashes en een vastgelopen scherm (45 seconden geen reactie) worden nu in het logboek gezet, met waar Zono op dat moment mee bezig was. Zo staat het bij "Probleem melden".
+- Fouten in achtergrondtaken komen in het logboek in plaats van stil te verdwijnen.
+- "Stop" vanaf je gsm (afstandsbediening) gebeurt nu veilig op het scherm-thread.
+- De synchronisatie tussen je toestellen blijft lopen, ook na een fout.
+
 ## 2.3.8
 - Koppelen tussen je toestellen: "Verder kijken", favorieten en je laatste zender gaan mee tussen Windows, LG en Android TV met hetzelfde abonnement. Kijk een film half op je pc en kijk verder op je tv (en omgekeerd); wat je ergens uitkeek, verdwijnt overal uit "Verder kijken".
 - Volledig versleuteld (NaCl secretbox): de sleutel wordt op je toestel gemaakt uit je abonnement en komt nooit op zono.be; de server bewaart alleen een pakketje dat hij niet kan openen.

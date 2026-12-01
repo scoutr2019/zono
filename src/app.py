@@ -1,9 +1,10 @@
 import ctypes
+import faulthandler
 import os
 import re
 import traceback
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
@@ -44,7 +45,7 @@ import telemetry
 import updater
 from i18n import T
 
-VERSION = "2.3.8"
+VERSION = "2.3.9"
 TABS = {"home": T("Ontdekken"), "live": T("Live TV"), "guide": T("TV-gids"), "movie": T("Films"), "series": T("Series"),
         "favorites": T("Favorieten"), "downloads": T("Downloads"), "settings": T("Instellingen")}
 SAFE_MODE = False
@@ -343,7 +344,7 @@ class Zono:
         self.zap_digits, self.zap_job, self.zap_overlay = "", None, None
         self.remote = remote.RemoteServer(lambda: (self.profile.get("name", "") if self.profile else "",
                                                    self.library, self.source), lambda: self.share_token,
-                                          lambda: self.root.after(0, self.stop_playback))
+                                          lambda: self.call_soon(self.stop_playback))
         self.share_token = ""
         self.casting = None
         self.genre_cache, self.genre_save_job, self.enriching = {}, None, {}
@@ -364,6 +365,7 @@ class Zono:
                             darkcolor="#2a2a33", gripcount=0, width=S(9), arrowsize=S(9), relief="flat")
             style.map(name, background=[("active", "#3a3a45")])
         root.protocol("WM_DELETE_WINDOW", self.close)
+        root.protocol("WM_SAVE_YOURSELF", self.session_ending)  # Windows logs off or shuts down
 
         self.build_sidebar()
         main = tk.Frame(root, bg=BG)
@@ -1281,6 +1283,12 @@ class Zono:
         widget.after(2600, lambda: widget.winfo_exists() and widget.destroy())
 
     # ------------------------------------------------------------ jobs
+
+    def call_soon(self, action):
+        """Run action on the screen thread. Safe to call from any thread (Tk itself is not)."""
+        future = Future()
+        future.set_result(None)
+        self.results.put((future, lambda _: action(), lambda _: None))
 
     def run(self, action, done, failed, artwork=False, executor=None):
         executor = executor or (self.art_workers if artwork else self.workers)
@@ -2805,9 +2813,9 @@ class Zono:
         self.sync_now()
 
     def sync_every(self):
+        self.root.after(300000, self.sync_every)  # first: an error below must not stop syncing for good
         if not self.session:
             self.sync_now()
-        self.root.after(300000, self.sync_every)
 
     def send_ping(self):
         """Anonymous daily statistics (off in Instellingen › Opslag en hulp). Never bothers the user."""
@@ -7530,15 +7538,23 @@ class Zono:
             pass
         self.queue_place()
 
+    def session_ending(self):
+        """Windows is shutting down or logging off: keep what matters and do not count it as a crash next time."""
+        try:
+            if self.session and not self.session["live"]:
+                self.remember_progress()
+        except Exception:
+            pass
+        clear_running_flag()
+
     def close(self):
         try:
-            (data.ROOT / "running.flag").unlink(missing_ok=True)
-        except OSError:
-            pass
-        if self.art_fix_dirty:
-            self.save_art_fix(True)
-        self.close_trailer()
-        self.close_multiview()
+            if self.art_fix_dirty:
+                self.save_art_fix(True)
+            self.close_trailer()
+            self.close_multiview()
+        except Exception:
+            self.report_error(*sys.exc_info())
         if self.recorders and not messagebox.askyesno(
                 "Zono", T("Er loopt een opname. Als je Zono sluit, stopt de opname (wat al is opgenomen blijft bewaard). Toch sluiten?"),
                 parent=self.root):
@@ -7549,6 +7565,17 @@ class Zono:
                 return
             for job in self.download_jobs.values():
                 job["cancel"].set()
+        clear_running_flag()  # only now: answering "no" above keeps Zono open (and watched)
+        try:
+            self._close_everything()
+        except Exception:  # whatever goes wrong while stopping, the window must still go away
+            self.report_error(*sys.exc_info())
+        try:
+            self.root.destroy()
+        except tk.TclError:
+            pass
+
+    def _close_everything(self):
         try:
             self.root.withdraw()  # disappear at once, even if a stream takes a moment to stop
         except tk.TclError:
@@ -7558,29 +7585,91 @@ class Zono:
                 self.pip_window.destroy()
             except tk.TclError:
                 pass
-        if self.session and not self.session["live"]:
-            self.remember_progress()
-        if self.engine:
-            self.engine.close()
-            self.engine = None
-        self.close_buffer()
-        self.session = None
-        self.clear_live_buffers()
-        for key, recorder in list(self.recorders.items()):
+        # each step on its own: one that fails (a stream that will not stop) must not skip the ones after it
+        def step(action):
             try:
-                recorder.close()
+                action()
             except Exception:
-                pass
+                self.report_error(*sys.exc_info())
+        if self.session and not self.session["live"]:
+            step(self.remember_progress)
+        if self.engine:
+            step(self.engine.close)
+            self.engine = None
+        step(self.close_buffer)
+        self.session = None
+        step(self.clear_live_buffers)
+        for key, recorder in list(self.recorders.items()):
+            step(recorder.close)
             entry = next((r for r in self.recordings if r.get("id") == key), None)
             if entry:
-                self.finish_recording(entry, stopped=True)
-        try:
-            self.remote.stop()
-        except OSError:
-            pass
+                step(lambda entry=entry: self.finish_recording(entry, stopped=True))
+        step(self.remote.stop)
         for executor in (self.workers, self.art_workers, self.guide_workers, self.download_workers, self.info_workers):
             executor.shutdown(wait=False, cancel_futures=True)
-        self.root.destroy()
+
+
+FREEZE_SECONDS = 45  # the screen thread did not answer this long: write down where every thread was
+_CRASH_FILE = None
+
+
+def clear_running_flag():
+    try:
+        (data.ROOT / "running.flag").unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def start_crash_watch(root):
+    """Write down what Python cannot report itself: a hard crash (in VLC or Tk) or a screen that froze.
+
+    What the previous run left in crash.log goes into the normal log first, so "Probleem melden" carries it."""
+    global _CRASH_FILE
+    path = data.ROOT / "crash.log"
+    try:
+        previous = path.read_text(encoding="utf-8", errors="replace").strip() if path.exists() else ""
+        if previous:
+            data.log_error(f"{datetime.now():%Y-%m-%d %H:%M:%S}  Vorige keer vastgelopen of gecrasht "
+                           f"(Zono {VERSION}):\n{previous[-12000:]}")
+        _CRASH_FILE = path.open("w", encoding="utf-8")
+        faulthandler.enable(file=_CRASH_FILE, all_threads=True)
+    except (OSError, RuntimeError, ValueError):
+        _CRASH_FILE = None
+        return
+
+    def heartbeat():
+        try:
+            faulthandler.dump_traceback_later(FREEZE_SECONDS, repeat=False, file=_CRASH_FILE)
+        except (OSError, RuntimeError, ValueError):
+            return
+        root.after(5000, heartbeat)
+    heartbeat()
+
+
+def stop_crash_watch():
+    try:
+        faulthandler.cancel_dump_traceback_later()
+        faulthandler.disable()
+        if _CRASH_FILE is not None:
+            _CRASH_FILE.close()
+            if (data.ROOT / "crash.log").stat().st_size == 0:
+                (data.ROOT / "crash.log").unlink(missing_ok=True)
+    except (OSError, RuntimeError, ValueError):
+        pass
+
+
+def log_uncaught(kind, value, trace_back, where="Zono"):
+    if issubclass(kind, (KeyboardInterrupt, SystemExit)):
+        return
+    text = "".join(traceback.format_exception(kind, value, trace_back))
+    data.log_error(f"{datetime.now():%Y-%m-%d %H:%M:%S}  Zono {VERSION} ({where})\n{text}")
+
+
+def install_error_hooks():
+    """Errors in background threads used to vanish silently: write them to the log."""
+    sys.excepthook = log_uncaught
+    threading.excepthook = lambda args: args.exc_type is not SystemExit and log_uncaught(
+        args.exc_type, args.exc_value, args.exc_traceback, f"thread {getattr(args.thread, 'name', '?')}")
 
 
 def enable_dpi_awareness():
@@ -7800,9 +7889,11 @@ def main():
         flag.write_text(datetime.now().isoformat(), encoding="utf-8")
     except OSError:
         pass
+    install_error_hooks()
     netfix.enable()  # servers that the computer's DNS cannot find (blocked picture servers)
     enable_dpi_awareness()
     root = tk.Tk()
+    start_crash_watch(root)
     root.configure(bg=BG)
     configure_scale(root)
     icon = Path(__file__).with_name("Zono.ico")
@@ -7816,6 +7907,7 @@ def main():
     cover.lift()
     root.after(250, cover.destroy)
     root.mainloop()
+    stop_crash_watch()
     if RESTART_EXE:  # an update: the newly installed Zono.exe takes over
         try:
             ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(mutex))

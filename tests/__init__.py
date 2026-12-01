@@ -25,3 +25,24 @@ def fresh_ui():
     for value in vars(ui).values():
         if callable(getattr(value, "cache_clear", None)):
             value.cache_clear()
+
+
+def _keep_tk_roots_alive():
+    """Tests open many Tk windows. A destroyed window that the garbage collector frees on a worker thread
+    kills Python ("Tcl_AsyncDelete: async handler deleted by the wrong thread"). The app itself opens only
+    one window for its whole life, so this only matters here: keep every test window until the run ends."""
+    try:
+        import tkinter
+    except ImportError:
+        return
+    original = tkinter.Tk.__init__
+    kept = []
+
+    def init(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        kept.append(self)
+
+    tkinter.Tk.__init__ = init
+
+
+_keep_tk_roots_alive()

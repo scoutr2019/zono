@@ -227,15 +227,45 @@ def timeshift_url(source, sid, label, minutes):
     return f"{server_base(source)}/timeshift/{credentials}/{max(1, int(minutes))}/{stamp}/{quote(str(sid), safe='')}.ts"
 
 
-def write_json(path, data):
+def write_json(path, data, backup=False):
+    """Write a whole new file next to the old one and swap them, so a crash never leaves half a file.
+
+    The bytes are forced onto the disk first: after a power cut Windows can otherwise keep an empty file.
+    backup: keep the previous version as <name>.bak, to fall back on if the new one is ever damaged."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(secrets.token_hex(8) + ".tmp")
     try:
         with temp.open("w", encoding="utf-8") as handle:
             json.dump(data, handle, ensure_ascii=False, separators=(",", ":"))
+            handle.flush()
+            os.fsync(handle.fileno())
+        if backup and path.exists():
+            try:
+                if path.stat().st_size > 0:
+                    shutil.copyfile(path, backup_path(path))
+            except OSError:
+                pass
         temp.replace(path)
     finally:
         temp.unlink(missing_ok=True)
+
+
+def backup_path(path):
+    return path.with_name(path.name + ".bak")
+
+
+def read_json_safely(path):
+    """The file, or its .bak when the file itself is damaged (half written, emptied by a power cut)."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as damaged:
+        spare = backup_path(path)
+        try:
+            value = json.loads(spare.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise damaged from None
+        log_note(f"{path.name} was beschadigd; de vorige versie ({spare.name}) is gebruikt")
+        return value
 
 
 
@@ -349,14 +379,14 @@ def save_state(state):
         if key in stored:
             stored[key] = seal(stored[key], source)
     stored.pop("protected", None)
-    write_json(STATE, stored)
+    write_json(STATE, stored, backup=True)
     state["protected"] = True
 
 
 def save_activity(state, favorites, progress):
     source = state.get("source")
     write_json(ACTIVITY, {"revision": state.get("revision"), "favorites": seal(favorites, source),
-                          "progress": seal(progress, source)})
+                          "progress": seal(progress, source)}, backup=True)
 
 
 def profile_folder(profile):
@@ -373,7 +403,10 @@ def use_profile(profile):
 
 
 def load_profiles():
-    stored = read_json(PROFILES, None)
+    try:
+        stored = read_json_safely(PROFILES)
+    except (OSError, ValueError):
+        stored = None
     if isinstance(stored, dict) and isinstance(stored.get("profiles"), list) and stored["profiles"]:
         return stored
     name = (os.environ.get("USERNAME") or os.environ.get("USER") or "Profiel 1").strip().capitalize()
@@ -382,7 +415,7 @@ def load_profiles():
 
 
 def save_profiles(profiles):
-    write_json(PROFILES, profiles)
+    write_json(PROFILES, profiles, backup=True)
 
 
 def hash_pin(pin, salt=None):
@@ -414,6 +447,7 @@ def delete_profile(profile):
     if folder == ROOT:
         for name in ("library.json", "activity.json", "preferences.json", "downloads.json"):
             (ROOT / name).unlink(missing_ok=True)
+            backup_path(ROOT / name).unlink(missing_ok=True)
     else:
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -438,7 +472,7 @@ def log_error(text):
 def load():
     global NOTICE
     path = STATE if STATE.exists() else (LEGACY if STATE.parent == ROOT else STATE)
-    state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    state = read_json_safely(path) if path.exists() else {}
     stored = state.get("source")
     protected = bool(stored and "password_dpapi" in stored)
     try:
@@ -452,8 +486,12 @@ def load():
             state[key] = unseal(state[key], source)
     state["protected"] = protected
     if ACTIVITY.exists():
-        activity = json.loads(ACTIVITY.read_text(encoding="utf-8"))
-        if activity.get("revision") == state.get("revision"):
+        try:
+            activity = read_json_safely(ACTIVITY)
+        except (OSError, ValueError):  # favourites and progress lost, but the library and provider stay
+            activity = {}
+            log_note("activity.json was beschadigd en kon niet worden gelezen")
+        if isinstance(activity, dict) and activity.get("revision") == state.get("revision"):
             state.update(favorites=unseal(activity.get("favorites", {}), source),
                          progress=unseal(activity.get("progress", {}), source))
     return state
