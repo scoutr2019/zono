@@ -50,7 +50,7 @@ import telemetry
 import updater
 from i18n import T
 
-VERSION = "2.4.7"
+VERSION = "2.4.8"
 TABS = {"home": T("Ontdekken"), "live": T("Live TV"), "guide": T("TV-gids"), "movie": T("Films"), "series": T("Series"),
         "favorites": T("Favorieten"), "downloads": T("Downloads"), "settings": T("Instellingen")}
 SAFE_MODE = False
@@ -1161,7 +1161,8 @@ class Zono:
         separator(bottom)
         item(bottom, "source", "wifi", T("Provider koppelen"), self.configure_source)
         item(bottom, "settings", "gear")
-        item(bottom, "updates", "refresh", T("Updates zoeken"), lambda: self.check_update(quiet=False))
+        if not STORE:  # the Microsoft Store updates the Store edition itself
+            item(bottom, "updates", "refresh", T("Updates zoeken"), lambda: self.check_update(quiet=False))
         separator(bottom)
         chip = tk.Frame(bottom, bg=SIDE, padx=S(12), pady=S(6), cursor="hand2")
         chip.pack(fill="x", padx=S(16))
@@ -2816,6 +2817,10 @@ class Zono:
 
     def check_update(self, quiet=False):
         """Ask GitHub for a newer Zono, download it in the background and offer a restart."""
+        if STORE:
+            if not quiet:  # the Store edition is updated by the Store
+                webbrowser.open(STORE_PAGE)
+            return
         if updater.running_folder() is None and not os.environ.get("ZONO_TEST_UPDATER"):
             return  # running from source (developers): nothing to update
         if quiet and not self.preferences.get("auto_update", True):
@@ -3077,7 +3082,7 @@ class Zono:
 
     def send_ping(self):
         """Anonymous daily statistics (off in Instellingen › Opslag en hulp). Never bothers the user."""
-        if updater.running_folder() is None and not os.environ.get("ZONO_TEST_UPDATER"):
+        if updater.running_folder() is None and not STORE and not os.environ.get("ZONO_TEST_UPDATER"):
             return  # a developer running the source
         report = health.report(len(getattr(self, "raw_library", []) or []))
         self.run(lambda: telemetry.ping(VERSION, i18n.CODE, health=report),
@@ -5253,20 +5258,27 @@ class Zono:
              padx=14).pack(side="left", padx=S(10))
 
         updates = self.panel(area, T("Updates"))
-        self.switch_row(updates, T("Automatisch bijwerken"),
-                        T("Zono zoekt bij het starten naar een nieuwe versie, haalt die op de achtergrond binnen en vraagt "
-                          "dan om te herstarten. Je hoeft niets te verwijderen of opnieuw te installeren."),
-                        "auto_update", True)
-        row = tk.Frame(updates, bg=PANEL)
-        row.pack(anchor="w", fill="x", pady=(S(16), 0))
-        Pill(row, T("Nu zoeken naar updates"), lambda: self.check_update(quiet=False), kind="ghost", icon="refresh",
-             h=40, padx=16).pack(side="left")
-        self.update_status = label(row, "", 10, MUTED, PANEL)
-        self.update_status.pack(side="left", padx=S(14))
-        self.refresh_update_status()
-        if self.update_state == "ready":
-            Pill(row, T("Herstarten"), self.restart_for_update, kind="primary", icon="refresh", h=40,
-                 padx=16).pack(side="left")
+        if STORE:
+            label(updates, T("Je hebt Zono uit de Microsoft Store: de Store houdt Zono automatisch bij."), 10, MUTED, PANEL,
+                  wraplength=S(600), justify="left").pack(anchor="w", pady=(S(10), 0))
+            Pill(updates, T("Openen in de Microsoft Store"), lambda: webbrowser.open(STORE_PAGE), kind="ghost",
+                 icon="refresh", h=40, padx=16).pack(anchor="w", pady=(S(14), 0))
+            self.update_status = None
+        else:
+            self.switch_row(updates, T("Automatisch bijwerken"),
+                            T("Zono zoekt bij het starten naar een nieuwe versie, haalt die op de achtergrond binnen en vraagt "
+                              "dan om te herstarten. Je hoeft niets te verwijderen of opnieuw te installeren."),
+                            "auto_update", True)
+            row = tk.Frame(updates, bg=PANEL)
+            row.pack(anchor="w", fill="x", pady=(S(16), 0))
+            Pill(row, T("Nu zoeken naar updates"), lambda: self.check_update(quiet=False), kind="ghost", icon="refresh",
+                 h=40, padx=16).pack(side="left")
+            self.update_status = label(row, "", 10, MUTED, PANEL)
+            self.update_status.pack(side="left", padx=S(14))
+            self.refresh_update_status()
+            if self.update_state == "ready":
+                Pill(row, T("Herstarten"), self.restart_for_update, kind="primary", icon="refresh", h=40,
+                     padx=16).pack(side="left")
 
         storage = self.panel(area, T("Opslag en hulp"))
         buttons = tk.Frame(storage, bg=PANEL)
@@ -8026,6 +8038,28 @@ class Zono:
 FREEZE_SECONDS = 45  # the screen thread did not answer this long: write down where every thread was
 _CRASH_FILE = None
 
+
+def store_package():
+    """The full name of the Microsoft Store package Zono runs in, or "" (installed with Zono-Setup or Zono.exe).
+    In the Store edition the Store installs and updates Zono: its own updater stays off."""
+    if os.name != "nt":
+        return os.environ.get("ZONO_TEST_STORE", "")
+    try:
+        kernel32 = ctypes.windll.kernel32
+        length = ctypes.c_uint32(0)
+        if kernel32.GetCurrentPackageFullName(ctypes.byref(length), None) != 122:  # 122: in a package, buffer needed
+            return ""  # 15700 APPMODEL_ERROR_NO_PACKAGE: a normal Windows program
+        name = ctypes.create_unicode_buffer(length.value)
+        if kernel32.GetCurrentPackageFullName(ctypes.byref(length), name) == 0:
+            return name.value
+    except (AttributeError, OSError):
+        pass
+    return ""
+
+
+STORE = store_package()
+telemetry.EDITION = "Store" if STORE else ""  # the statistics tell the two editions apart
+STORE_PAGE = "ms-windows-store://pdp/?productid=9NPW66VRNKTP"
 
 _FINE_TIMER = set()
 LOOK_TOKENS = itertools.count(1)

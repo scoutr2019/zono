@@ -1,0 +1,23 @@
+1 ICON "Zono.ico"
+1 VERSIONINFO
+FILEVERSION ZONO_V1,ZONO_V2,ZONO_V3,0
+PRODUCTVERSION ZONO_V1,ZONO_V2,ZONO_V3,0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "000004b0"
+    BEGIN
+      VALUE "CompanyName", "Zono TV"
+      VALUE "FileDescription", "Zono"
+      VALUE "FileVersion", ZONO_VERSION
+      VALUE "ProductName", "Zono"
+      VALUE "ProductVersion", ZONO_VERSION
+      VALUE "OriginalFilename", "Zono.exe"
+      VALUE "LegalCopyright", "\251 2026 Zono TV"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0, 1200
+  END
+END

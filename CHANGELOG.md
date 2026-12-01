@@ -1,5 +1,9 @@
 # Wijzigingen
 
+## 2.4.8
+- Zono komt in de Microsoft Store. De Store-versie wordt door de Store bijgewerkt (de eigen updater staat daar uit) en is door Microsoft ondertekend. `tools/build_msix.py` maakt het pakket.
+- In de statistiek staat bij de Store-versie "Store", zodat je ziet hoeveel mensen Zono via de Store gebruiken.
+
 ## 2.4.7
 - "Meer tonen" bij films, series en zenders voegt de volgende titels onderaan toe: geen zwart scherm meer en je blijft op je plaats (voorheen werd de hele pagina opnieuw opgebouwd).
 - Scroll je naar het einde van zo'n lijst, dan komen de volgende titels vanzelf.

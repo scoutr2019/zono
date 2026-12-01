@@ -326,6 +326,28 @@ class Smoke(unittest.TestCase):
                 self.pump(0.5)
                 self.assertEqual(z.search_look_key[-1], canvas.look_token, f"slide {index}")
 
+    def test_8b5_store_edition_leaves_updates_to_the_store(self):
+        """Zono from the Microsoft Store: no own updater (the Store updates it), and Settings says so."""
+        import webbrowser
+        z, app = self.zono, self.app
+        opened = []
+        saved_store, saved_open = app.STORE, webbrowser.open
+        app.STORE, webbrowser.open = "Zono.Zono_2.4.8.0_x64__f4syxyhpen8np", opened.append
+        try:
+            z.update_state = "idle"
+            z.check_update(quiet=True)
+            self.assertEqual(z.update_state, "idle", "no own update check in the Store edition")
+            z.check_update(quiet=False)
+            self.assertEqual(opened, [app.STORE_PAGE], "asked for updates: the Store page opens")
+            z.select("settings")
+            self.pump(0.6)
+            self.assertIsNone(z.update_status)
+            self.assert_clean("store settings")
+        finally:
+            app.STORE, webbrowser.open = saved_store, saved_open
+            z.select("home")
+            self.pump(0.4)
+
     def test_8c_sidebar_fits_a_low_window(self):
         """Smallest window Zono allows: Settings, Updates and the profile stay on screen."""
         self.root.minsize(1, 1)

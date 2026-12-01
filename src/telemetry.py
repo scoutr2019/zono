@@ -57,12 +57,15 @@ def set_sharing(on):
     save(share=bool(on))
 
 
+EDITION = ""  # "Store" for Zono from the Microsoft Store
+
+
 def windows_version():
     try:
         release, build = platform.release(), platform.version()
         number = int(build.split(".")[-1]) if build else 0
         name = "Windows 11" if release == "10" and number >= 22000 else f"Windows {release}"
-        return f"{name} ({build})"[:40]
+        return f"{name} ({build}){' ' + EDITION if EDITION else ''}"[:40]
     except (ValueError, OSError):
         return "Windows"
 
