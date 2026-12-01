@@ -146,3 +146,47 @@ class CrashWatch(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Speed(unittest.TestCase):
+    def test_garbage_collector_always_comes_back(self):
+        import gc
+        import app
+        self.assertTrue(gc.isenabled())
+        with self.assertRaises(ValueError):
+            with app.gc_paused():
+                self.assertFalse(gc.isenabled())
+                raise ValueError("halfway")
+        self.assertTrue(gc.isenabled())
+
+    def test_picture_work_two_at_a_time(self):
+        import app
+        gate = app.PictureGate(at_once=2)
+        inside, most = [0], [0]
+        lock = threading.Lock()
+
+        def work():
+            with gate:
+                with lock:
+                    inside[0] += 1
+                    most[0] = max(most[0], inside[0])
+                time.sleep(0.03)
+                with lock:
+                    inside[0] -= 1
+        threads = [threading.Thread(target=work) for _ in range(6)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(most[0], 2)
+
+    def test_picture_work_waits_while_the_screen_is_busy_but_not_forever(self):
+        import app
+        gate = app.PictureGate()
+        gate.screen_busy(10)  # a screen that stays busy must not stop pictures for good
+        began = time.monotonic()
+        with gate:
+            pass
+        waited = time.monotonic() - began
+        self.assertGreaterEqual(waited, 0.45)
+        self.assertLess(waited, 1.5)

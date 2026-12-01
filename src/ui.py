@@ -872,6 +872,7 @@ def round_rect(canvas, x0, y0, x1, y1, r, **options):
     return canvas.create_polygon(points, smooth=True, splinesteps=10, **options)
 
 
+@lru_cache(maxsize=64)
 def rank_geometry(rank, h):
     """Width of the big outlined number in front of a Top 10 poster, and how far the poster overlaps it."""
     with TEXT_LOCK:
@@ -880,14 +881,21 @@ def rank_geometry(rank, h):
     return int(text_w + S(6)), int(text_w * 0.16)
 
 
-def rank_images(images, rank, h):
-    number_w, overlap = rank_geometry(rank, h)
+@lru_cache(maxsize=32)
+def rank_number(rank, h):
+    """The big outlined number of a Top 10 card, drawn once per number and size (it was redrawn for every poster)."""
+    number_w, _ = rank_geometry(rank, h)
     number = Image.new("RGBA", (number_w * SS, h * SS), (0, 0, 0, 0))
     with TEXT_LOCK:
         ImageDraw.Draw(number).text((S(2) * SS, h * SS * 0.97), str(rank), font=pil_font(h * 0.6, "bold"),
                                     anchor="ls", fill=rgba(BG), stroke_width=max(1, S(3)) * SS,
                                     stroke_fill=rgba("#6a6a78"))
-    number = number.resize((number_w, h), LANCZOS)
+    return number.resize((number_w, h), LANCZOS)
+
+
+def rank_images(images, rank, h):
+    number_w, overlap = rank_geometry(rank, h)
+    number = rank_number(rank, h)
     result = []
     for image in images:
         canvas = Image.new("RGBA", (number_w - overlap + image.width, h), (0, 0, 0, 0))
@@ -897,10 +905,14 @@ def rank_images(images, rank, h):
     return result
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=4)
+def rounded_panel(w, h):
+    return round_corners(Image.new("RGB", (w, h), PANEL), S(10))
+
+
+@lru_cache(maxsize=24)
 def rank_placeholder(rank, w, h):
-    base = round_corners(Image.new("RGB", (w, h), PANEL), S(10))
-    return ImageTk.PhotoImage(rank_images([base], rank, h)[0])
+    return ImageTk.PhotoImage(rank_images([rounded_panel(w, h)], rank, h)[0])
 
 
 AVATARS = (("#7c3aed", "#db2777"), ("#2563eb", "#06b6d4"), ("#059669", "#a3e635"),

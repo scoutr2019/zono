@@ -1,16 +1,18 @@
 import ctypes
 import faulthandler
+import gc
 import math
 import os
 import re
 import traceback
 from collections import OrderedDict
+from contextlib import contextmanager
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 from queue import SimpleQueue
-from time import monotonic, perf_counter, time
+from time import monotonic, perf_counter, sleep, time
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 from uuid import uuid4
@@ -143,6 +145,48 @@ def _unknown_host(error):
     return isinstance(reason, socket.gaierror)
 
 
+@contextmanager
+def gc_paused():
+    """Python's garbage collector walks every object now and then; while 80 000 titles are read or sorted that
+    happens many times over and cost about a quarter of the time. Paused just for that, always switched on again."""
+    was_on = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if was_on:
+            gc.enable()
+
+
+class PictureGate:
+    """Picture work (decoding, resizing, rounding corners) two pictures at a time, and not while the screen is busy.
+
+    Downloading stays parallel (waiting for the network costs nothing). But Python runs only one thread at a time:
+    five threads working on pictures kept the screen thread waiting after every Tk call, which made starting and
+    opening pages about a third slower with big libraries. The screen thread marks itself busy (building a page,
+    scrolling); picture work then waits a moment, at most half a second."""
+
+    def __init__(self, at_once=2):
+        self.lock = threading.Semaphore(at_once)
+        self.busy_until = 0.0
+
+    def screen_busy(self, seconds=0.12):
+        self.busy_until = max(self.busy_until, monotonic() + seconds)
+
+    def __enter__(self):
+        give_up = monotonic() + 0.5
+        while monotonic() < min(self.busy_until, give_up):
+            sleep(0.015)
+        self.lock.acquire()
+        return self
+
+    def __exit__(self, *args):
+        self.lock.release()
+
+
+PICTURES = PictureGate()
+
+
 def download_image(url, limit=5 * 1024 * 1024):
     """Posters and backdrops. Some providers' picture servers refuse unknown programs, only answer over the other
     scheme, or are blocked by a system proxy: try those ways too and remember what worked per server."""
@@ -176,10 +220,11 @@ def download_image(url, limit=5 * 1024 * 1024):
         raise last_error or OSError("geen afbeelding")
     if len(raw) > limit:
         return None
-    image = Image.open(BytesIO(raw))
-    if image.width * image.height > 30_000_000:
-        return None
-    image.load()
+    with PICTURES:
+        image = Image.open(BytesIO(raw))
+        if image.width * image.height > 30_000_000:
+            return None
+        image.load()
     return image
 
 
@@ -187,19 +232,21 @@ def cover(url, size, contain=False):
     image = download_image(url)
     if image is None:
         return None
-    if contain:
-        image = image.convert("RGBA")
-        image.thumbnail(size, ui.LANCZOS)
-        return image
-    return ImageOps.fit(image.convert("RGB"), size)
+    with PICTURES:
+        if contain:
+            image = image.convert("RGBA")
+            image.thumbnail(size, ui.LANCZOS)
+            return image
+        return ImageOps.fit(image.convert("RGB"), size)
 
 
 def backdrop(url):
     image = download_image(url, 8 * 1024 * 1024)
     if image is None:
         return None
-    image = image.convert("RGB")
-    image.thumbnail((2200, 1400), ui.LANCZOS)
+    with PICTURES:
+        image = image.convert("RGB")
+        image.thumbnail((2200, 1400), ui.LANCZOS)
     return image
 
 
@@ -254,12 +301,17 @@ def recent_top(best, now=None):
     Few new titles: look further back (120 days, a year); no dates or ratings at all: the best-rated overall.
     Returns (titles, days looked back; 0 = not limited to new titles)."""
     now = now or time()
-    rated = [i for i in best if score(i) > 0]  # `best` is already sorted by rating
     for days in (60, 120, 365):
-        recent = [i for i in rated if added_of(i) >= now - days * 86400]
+        since = now - days * 86400
+        recent = []
+        for item in best:  # `best` is sorted by rating: stop at 10 instead of looking at all 80 000 titles
+            if score(item) > 0 and added_of(item) >= since:
+                recent.append(item)
+                if len(recent) == 10:
+                    break
         if len(recent) >= 5:
-            return recent[:10], days
-    return rated[:10], 0
+            return recent, days
+    return [item for item in best if score(item) > 0][:10], 0
 
 
 def summarize(info):
@@ -463,7 +515,8 @@ class Zono:
         data.use_profile(profile)
         trace(f"profiel {profile.get('name')} laden")
         try:
-            state = data.load()
+            with gc_paused():
+                state = data.load()
             trace(f"bibliotheek gelezen: {len(state.get('library', []))} titels")
         except (OSError, ValueError) as error:
             data.log_error(f"Profiel {profile.get('name')} kon niet worden geladen: {error!r}")
@@ -959,6 +1012,10 @@ class Zono:
     def prepare_library(self, library):
         """Everything set_library() needs, worked out from a provider list. Touches no widgets, so it can run on a
         worker thread: with 80 000 titles this takes seconds on a slow PC, and the screen must not freeze."""
+        with gc_paused():
+            return self._prepare_library(library)
+
+    def _prepare_library(self, library):
         shown = self.present_channels(self.apply_countries(library))
         words = self.blocked_words() if self.profile else ()
         if words:
@@ -970,9 +1027,12 @@ class Zono:
         best, rated, newest = {}, {}, {}
         for kind in ("movie", "series"):
             pool = by_kind.get(kind, [])
-            rated[kind] = any(score(i) > 0 for i in pool)
-            best[kind] = sorted(pool, key=lambda i: (-score(i), not art_url(i, "image")))
-            newest[kind] = sorted((i for i in pool if added_of(i)), key=lambda i: -added_of(i))
+            scores = [score(i) for i in pool]  # once per title, not once per comparison
+            rated[kind] = any(value > 0 for value in scores)
+            order = sorted(range(len(pool)), key=lambda n: (-scores[n], not is_url(pool[n].get("image"))))
+            best[kind] = [pool[n] for n in order]
+            stamped = [(added_of(i), i) for i in pool]
+            newest[kind] = [i for added, i in sorted((p for p in stamped if p[0]), key=lambda p: -p[0])]
         return {"raw": library, "library": shown, "by_kind": by_kind, "best": best, "rated": rated, "newest": newest,
                 "top": {kind: recent_top(best[kind]) for kind in ("movie", "series")},
                 "search_pool": [(str(i.get("title", "")).casefold(), i) for i in shown]}
@@ -1436,6 +1496,7 @@ class Zono:
         return self.category is None or str(item.get("group") or "Overige") == self.category
 
     def render(self):
+        PICTURES.screen_busy(0.3)
         if self.sheet_close:
             self.sheet_close()
         if self.search_open and not self.search_var.get():
@@ -3618,9 +3679,13 @@ class Zono:
                 logo = safe(cover, url, (S(240), S(240)), True) if url else None
                 base = ui.channel_tile(title, w, h, logo)
             else:
-                base = self.picture(item, lambda link: cover(link, size)) or ui.poster_art(title, kind, w, h)
-            images = ui.card_images(base, ratio)
-            return ui.rank_images(images, rank, h) if rank else images
+                base = self.picture(item, lambda link: cover(link, size))
+                if base is None:
+                    with PICTURES:
+                        base = ui.poster_art(title, kind, w, h)
+            with PICTURES:
+                images = ui.card_images(base, ratio)
+                return ui.rank_images(images, rank, h) if rank else images
         generation = self.generation
 
         def done(images):
@@ -5681,7 +5746,8 @@ class Zono:
         # Typing one more letter only narrows the previous matches, so scan those instead of the whole library.
         previous, matches = getattr(self, "search_cache", ("", None))
         pool = matches if matches is not None and previous and text.startswith(previous) else self.search_pool
-        matches = [(title, item) for title, item in pool if text in title]
+        with gc_paused():  # a list of tens of thousands of matches: no garbage collection halfway, per letter
+            matches = [(title, item) for title, item in pool if text in title]
         self.search_cache = (text, matches)
         total = len(matches)
         for title, item in matches:
@@ -5819,6 +5885,7 @@ class Zono:
         now = monotonic()
         elapsed, self.scroll_last = min(0.05, now - self.scroll_last), now
         self.scrolling_until = now + 0.3
+        PICTURES.screen_busy()
         total = box[3]
         top = self.canvas.yview()[0] * total
         difference = self.scroll_target - top
@@ -5847,6 +5914,7 @@ class Zono:
 
     def run_deferred(self):
         self.defer_job = None
+        PICTURES.screen_busy()
         while self.deferred:
             generation, function = self.deferred.pop(0)
             if generation == self.generation:
