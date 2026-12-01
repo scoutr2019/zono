@@ -1,5 +1,9 @@
 # Wijzigingen
 
+## 2.4.6
+- De ronde zoekknop rechtsboven kreeg soms een vierkant in de kleur van een vorige slide. Opgelost: hij volgt nu elke slide, ook nadat de pagina opnieuw opgebouwd werd.
+- Nieuw icoon voor "Updates zoeken" (de pijl hing los naast de cirkel).
+
 ## 2.4.5
 Sneller bij grote bibliotheken, en zien wat er bij gebruikers misgaat.
 - Opstarten met 80 000 titels: ongeveer 1,6 s in plaats van 3,1 s. Ontdekken, Films en filmpagina's openen twee tot drie keer sneller.

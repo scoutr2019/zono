@@ -269,8 +269,9 @@ def draw_icon(d, name, cx, cy, size, color):
         arc(9, 12, 2.6, 45, 315)
         arc(15.5, 12, 2.6, 45, 315)
     elif name == "refresh":
-        arc(12, 12, 7.5, 200, 520)
-        line((19.5, 4.5), (19.5, 9), (15, 9))
+        # an open circle with the arrowhead on its end (the head used to float beside an almost closed circle)
+        arc(12, 12, 7.5, 350, 660)
+        line((15.2, 2.2), (16.8, 6.1), (12.6, 6.7))
     elif name == "trash":
         line((4.5, 6.5), (19.5, 6.5))
         line((9.5, 6.5), (9.5, 4), (14.5, 4), (14.5, 6.5))

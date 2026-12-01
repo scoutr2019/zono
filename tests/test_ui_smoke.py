@@ -254,6 +254,19 @@ class Smoke(unittest.TestCase):
         z.update_state = "idle"
         z.refresh_update_status()
 
+    def test_8b4_search_button_follows_every_slide(self):
+        """The round search button is drawn onto the slide behind it: after every slide change (and after the page
+        was rebuilt) it must use that slide, not an earlier one (it kept a previous slide's colour)."""
+        z = self.zono
+        for _ in range(2):
+            z.select("home")
+            self.pump(0.8)
+            canvas = z.hero_canvas
+            for index in range(min(4, len(canvas.items))):
+                z.feature(canvas, index)
+                self.pump(0.5)
+                self.assertEqual(z.search_look_key[-1], canvas.look_token, f"slide {index}")
+
     def test_8c_sidebar_fits_a_low_window(self):
         """Smallest window Zono allows: Settings, Updates and the profile stay on screen."""
         self.root.minsize(1, 1)

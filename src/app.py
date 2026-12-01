@@ -1,6 +1,7 @@
 import ctypes
 import faulthandler
 import gc
+import itertools
 import math
 import os
 import re
@@ -49,7 +50,7 @@ import telemetry
 import updater
 from i18n import T
 
-VERSION = "2.4.5"
+VERSION = "2.4.6"
 TABS = {"home": T("Ontdekken"), "live": T("Live TV"), "guide": T("TV-gids"), "movie": T("Films"), "series": T("Series"),
         "favorites": T("Favorieten"), "downloads": T("Downloads"), "settings": T("Instellingen")}
 SAFE_MODE = False
@@ -2429,6 +2430,9 @@ class Zono:
         old = getattr(canvas, "bg_pil", None)
         start = old if fade and old is not None and old.size == background.size else background
         canvas.bg_pil = background
+        # a number that only goes up: the search button redraws itself onto this picture. id() was used before,
+        # but Python gives a freed picture's id to the next one, so the button kept the previous slide's colour.
+        canvas.look_token = next(LOOK_TOKENS)
         self.queue_search_look()
         canvas.photo = ImageTk.PhotoImage(start)
         canvas.create_image(0, 0, image=canvas.photo, anchor="nw")
@@ -5624,14 +5628,15 @@ class Zono:
         top, size = S(22), S(44)
         hero = getattr(self, "hero_canvas", None)
         try:
-            under = (hero.winfo_rooty() - self.main.winfo_rooty(), id(hero)) if hero is not None and hero.winfo_exists() \
+            under = (hero.winfo_rooty() - self.main.winfo_rooty(), getattr(hero, "look_token", 0)) \
+                if hero is not None and hero.winfo_exists() \
                 and hero.winfo_ismapped() and hero.winfo_rooty() - self.main.winfo_rooty() + hero.winfo_height() > top \
                 else None
         except tk.TclError:
             under = None
         key = (under, self.search_open, self.search_button.hover, field_width, right,
                self.results_panel.winfo_manager() if self.search_open else None,
-               id(getattr(hero, "bg_pil", None)) if under else None)
+               getattr(hero, "look_token", 0) if under else None)
         if key == getattr(self, "search_look_key", None) and not self.search_open:
             return
         self.search_look_key = key
@@ -7960,6 +7965,7 @@ _CRASH_FILE = None
 
 
 _FINE_TIMER = set()
+LOOK_TOKENS = itertools.count(1)
 
 
 def fine_timer(reason, on):
