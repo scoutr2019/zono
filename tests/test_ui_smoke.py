@@ -179,6 +179,33 @@ class Smoke(unittest.TestCase):
             self.pump(0.25)
         self.assert_clean("scrolling")
 
+    def test_7a_show_more_adds_to_the_page(self):
+        """'Meer tonen' adds the next films below the ones on screen: no rebuilt (black) page, same place."""
+        z = self.zono
+        z.select("movie")
+        self.pump(1.2)
+        page = z.content
+        grid = [w for w in page.winfo_children() for w in w.winfo_children() if isinstance(w, self.app.tk.Frame)]
+
+        def cards():
+            return sum(len(frame.grid_slaves()) for frame in grid if frame.winfo_exists())
+        before = cards()
+        self.assertEqual(before, 30)
+        self.assertIsNotNone(z.grow_page)
+        z.canvas.yview_moveto(0.3)
+        self.pump(0.2)
+        top = z.canvas.yview()[0]
+        z.grow_page()
+        self.pump(1.0)
+        self.assertIs(z.content, page, "the page itself stays (it was rebuilt before)")
+        self.assertEqual(cards(), 60)
+        self.assertLessEqual(z.canvas.yview()[0], top, "the view does not jump down")
+        # near the end of the page the next ones come by themselves
+        z.canvas.yview_moveto(1.0)
+        self.pump(1.2)
+        self.assertGreater(cards(), 60)
+        self.assert_clean("show more")
+
     def test_7b_scrolling_glides_and_stops(self):
         """Scrolling moves by the pixel (a 24 px step made it jump) and the animation ends on its target."""
         z = self.zono

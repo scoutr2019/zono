@@ -1,5 +1,9 @@
 # Wijzigingen
 
+## 2.4.7
+- "Meer tonen" bij films, series en zenders voegt de volgende titels onderaan toe: geen zwart scherm meer en je blijft op je plaats (voorheen werd de hele pagina opnieuw opgebouwd).
+- Scroll je naar het einde van zo'n lijst, dan komen de volgende titels vanzelf.
+
 ## 2.4.6
 - De ronde zoekknop rechtsboven kreeg soms een vierkant in de kleur van een vorige slide. Opgelost: hij volgt nu elke slide, ook nadat de pagina opnieuw opgebouwd werd.
 - Nieuw icoon voor "Updates zoeken" (de pijl hing los naast de cirkel).

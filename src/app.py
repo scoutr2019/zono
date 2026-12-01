@@ -50,7 +50,7 @@ import telemetry
 import updater
 from i18n import T
 
-VERSION = "2.4.6"
+VERSION = "2.4.7"
 TABS = {"home": T("Ontdekken"), "live": T("Live TV"), "guide": T("TV-gids"), "movie": T("Films"), "series": T("Series"),
         "favorites": T("Favorieten"), "downloads": T("Downloads"), "settings": T("Instellingen")}
 SAFE_MODE = False
@@ -401,6 +401,7 @@ class Zono:
         self.autoplayed = False
         self.refreshing = False
         self.has_grid = False
+        self.grow_page = self.grow_job = None
         self.last_width = 0
         self.art_cache = OrderedDict()
         self.logo_cache = OrderedDict()
@@ -1521,6 +1522,7 @@ class Zono:
         self.live_nav = self.live_layout = self.hero_canvas = self.episode_anchor = None
         self.live_jump, self.live_items = None, []
         self.has_grid = False
+        self.grow_page = None  # "show more" belongs to the page that is being replaced
         old = self.content
         fresh = tk.Frame(self.canvas, bg=BG)
         fresh.bind("<Configure>", self.content_resized)
@@ -3520,21 +3522,42 @@ class Zono:
             columns = max(2, (self.page_width() - 2 * S(padx) + gap) // (card_w + gap))
             cards = tk.Frame(block, bg=BG)
             cards.pack(anchor="w")
-            visible = entries[:self.limit]
             chunk = columns * 2
+            shown = [0]  # cards built so far (or on their way)
 
-            def build(start):
+            def build(start, end):
                 if not cards.winfo_exists():
                     return
-                for index in range(start, min(start + chunk, len(visible))):
-                    self.card(cards, visible[index], landscape, entries).grid(
+                for index in range(start, min(start + chunk, end)):
+                    self.card(cards, entries[index], landscape, entries).grid(
                         row=index // columns, column=index % columns, padx=(0, gap), pady=(0, S(26)), sticky="nw")
-                if start + chunk < len(visible):
-                    self.defer(lambda: build(start + chunk))
-            build(0)
+                if start + chunk < end:
+                    self.defer(lambda: build(start + chunk, end))
+
+            def show_until(end):
+                end = min(end, len(entries))
+                if end > shown[0]:
+                    start, shown[0] = shown[0], end
+                    build(start, end)
+            show_until(self.limit)
             if len(entries) > self.limit:
-                Pill(block, T('Meer tonen  ·  nog {}').format(number(len(entries) - self.limit)), self.more, kind="ghost").pack(
-                    side="bottom", anchor="w")
+                more = None
+
+                def show_more():
+                    # the next cards join the ones on screen: the page is not rebuilt (that showed a black page
+                    # for a moment and lost your place)
+                    self.limit += 30
+                    show_until(self.limit)
+                    left = len(entries) - shown[0]
+                    if left <= 0:
+                        more.destroy()
+                        self.grow_page = None
+                    else:
+                        more.update_pill(text=T('Meer tonen  ·  nog {}').format(number(left)))
+                more = Pill(block, T('Meer tonen  ·  nog {}').format(number(len(entries) - self.limit)), show_more,
+                            kind="ghost")
+                more.pack(side="bottom", anchor="w")
+                self.grow_page = show_more  # also by itself when you scroll near the end (see near_the_end)
             return
         # The whole row is one canvas with the cards drawn on it, not 4 widgets per card: a page of rows has a
         # few dozen widgets instead of hundreds, and Tk scrolls that much more smoothly (on Windows above all).
@@ -6588,8 +6611,26 @@ class Zono:
 
     def queue_place(self):
         self.queue_search_look()
+        self.near_the_end()
         if not self.place_job:
             self.place_job = self.root.after(30, self.place_stage)
+
+    def near_the_end(self):
+        """Scrolled close to the bottom of a grid with more titles: add the next ones (no button press needed)."""
+        grow = getattr(self, "grow_page", None)
+        if grow is None or getattr(self, "grow_job", None) or self.deferred:
+            return  # still building the page: it is short for a moment, that is not "scrolled to the end"
+        try:
+            bottom = self.canvas.yview()[1]
+            box = self.canvas.bbox("all")
+        except tk.TclError:
+            return
+        if box and box[3] > self.canvas.winfo_height() * 1.2 and bottom >= 0.9:
+            def run():
+                self.grow_job = None
+                if self.grow_page is grow:
+                    grow()
+            self.grow_job = self.root.after(120, run)
 
     def place_stage(self):
         self.place_job = None
