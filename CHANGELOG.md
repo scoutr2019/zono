@@ -5,6 +5,7 @@ Sneller bij grote bibliotheken, en zien wat er bij gebruikers misgaat.
 - Opstarten met 80 000 titels: ongeveer 1,6 s in plaats van 3,1 s. Ontdekken, Films en filmpagina's openen twee tot drie keer sneller.
 - Posters worden met hoogstens twee tegelijk bewerkt en wachten even terwijl het scherm opbouwt of scrolt; downloaden gaat gewoon parallel.
 - Zoeken: geen haperingen meer bij sommige letters.
+- Updater: kijkt naar het echte versienummer in Zono.exe en installeert een release met het verkeerde bestand niet. (De release 2.4.4 bevatte per vergissing het programma van 2.4.3, waardoor Zono steeds opnieuw "bijwerkte" naar 2.4.3.)
 - Anonieme gezondheid bij de dagelijkse statistiek (uit te zetten): crashes, vastlopers, haperingen per scherm, opstarttijd, soort fouten en of updates lukken. Nooit titels, zenders of wat je kijkt. Zie zono.be/privacy.html.
 
 ## Zono TV 2.4.5 (LG en Android TV)

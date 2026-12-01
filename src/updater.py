@@ -153,6 +153,10 @@ def download(info, progress=None, cancel=None):
                 raise ValueError("de download is geen Windows-programma")
         if received < 5_000_000:
             raise ValueError("de download is te klein")
+        inside = exe_version(part)
+        if inside and inside != info["version"]:
+            # a release with the wrong file: do not install it (it would restart on the same version for ever)
+            raise ValueError(f"de Zono.exe in release {info['version']} is versie {inside}")
         try:
             replace_installed(part)
         except PermissionError as error:
@@ -206,9 +210,32 @@ def set_listed_version(version):
         pass  # not installed with the installer, or not on Windows
 
 
+_FILE_VERSION = re.compile(r"F\0i\0l\0e\0V\0e\0r\0s\0i\0o\0n\0\0\0(?:\0\0)?((?:[0-9.]\0){3,23})".encode("latin-1"))
+
+
+def exe_version(path):
+    """The version written into a Zono.exe (its file properties), or "". Every build adds its own number, so the
+    highest one is the file's real version."""
+    try:
+        with open(path, "rb") as file:
+            file.seek(0, 2)
+            file.seek(max(0, file.tell() - 600_000))
+            tail = file.read()
+    except OSError:
+        return ""
+    found = [m.group(1).decode("utf-16-le") for m in _FILE_VERSION.finditer(tail)]
+    return max(found, key=version_tuple, default="")
+
+
 def installed_version():
-    """Version of %LOCALAPPDATA%\\Zono\\Zono.exe when it is there, else ""."""
-    return read_state().get("installed", "") if INSTALLED.is_file() else ""
+    """Version of %LOCALAPPDATA%\\Zono\\Zono.exe when it is there, else "".
+
+    The file itself decides, not only what update.json says: in 2.4.4 a release held the 2.4.3 program; Zono noted
+    "2.4.4 installed", restarted on 2.4.3 and offered the same restart again and again."""
+    if not INSTALLED.is_file():
+        return ""
+    noted, real = read_state().get("installed", ""), exe_version(INSTALLED)
+    return real or noted
 
 
 def start_installed():

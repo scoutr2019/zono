@@ -34,6 +34,14 @@ def release(tag="v2.3.0", digest=True, name="Zono.exe", draft=False):
     return {"tag_name": tag, "draft": draft, "prerelease": False, "assets": [asset], "body": "Nieuw"}
 
 
+def program_with_version(version, earlier=()):
+    """A fake Zono.exe with version numbers in its file properties, like tools/build_exe.py writes them (each build
+    adds one; the highest is the real version)."""
+    blocks = b"".join("FileVersion\0".encode("utf-16-le") + b"\0\0" + (v + "\0").encode("utf-16-le") + b"*\x05"
+                      for v in (*earlier, version))
+    return PROGRAM + blocks
+
+
 class Versions(unittest.TestCase):
     def test_compare(self):
         self.assertTrue(updater.newer("2.2.10", "2.2.9"))
@@ -114,6 +122,29 @@ class Updates(unittest.TestCase):
         info["url"] = "https://github.com/scoutr2019/zono/x"
         with self.answer(FakeResponse(PROGRAM, url="https://evil.example/x")), self.assertRaises(ValueError):
             updater.download(info)
+
+    def test_release_with_the_wrong_program_is_not_installed(self):
+        """2.4.4 went online with the 2.4.3 program: Zono restarted on 2.4.3 again and again. Never again."""
+        old = program_with_version("2.4.3")
+        info = {"version": "2.4.4", "url": "https://github.com/scoutr2019/zono/x", "size": len(old), "sha256": ""}
+        with self.answer(old), self.assertRaises(ValueError) as caught:
+            updater.download(info)
+        self.assertIn("2.4.3", str(caught.exception))
+        self.assertFalse(updater.INSTALLED.exists())
+        self.assertFalse((updater.ROOT / "Zono.exe.part").exists())
+
+    def test_the_right_program_is_installed(self):
+        new = program_with_version("2.4.5")
+        info = {"version": "2.4.5", "url": "https://github.com/scoutr2019/zono/x", "size": len(new), "sha256": ""}
+        with self.answer(new):
+            updater.download(info)
+        self.assertEqual(updater.installed_version(), "2.4.5")
+
+    def test_installed_version_comes_from_the_file(self):
+        """update.json said 2.4.4 while Zono.exe was 2.4.3: the file is right, so the update is fetched again."""
+        updater.INSTALLED.write_bytes(program_with_version("2.4.3", earlier=("2.4.1", "2.4.2")))
+        updater.write_state(installed="2.4.4")
+        self.assertEqual(updater.installed_version(), "2.4.3")
 
     def test_virus_scanner_removing_the_download_is_reported(self):
         """A virus scanner that quarantines the new Zono.exe must not look like 'no update'."""
