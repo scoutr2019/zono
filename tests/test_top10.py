@@ -1,7 +1,9 @@
 """Top 10 on the home page: the best-rated titles the provider added recently, changing with what is new."""
+import importlib
 import unittest
 
-import tests as helpers  # noqa: F401  (sets up the temporary app folder)
+# Set up the temporary app folder before importing app.
+importlib.import_module("tests")
 import app
 
 DAY = 86400
