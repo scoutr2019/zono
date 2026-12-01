@@ -3,6 +3,9 @@
 ## 2.4.1
 - Nieuwe knop "Updates zoeken" in de zijbalk, onder Instellingen: kijkt meteen of er een nieuwe Zono is. Staat er al een update klaar, dan opent de knop meteen het venster met "Nu herstarten".
 - De installatie sluit een geopende Zono zelf netjes af en schrijft Zono.exe eerst naar een nieuw bestand: geen "Fout bij het schrijven naar bestand" meer.
+- Top 10 op Ontdekken: nu de best beoordeelde films die je provider de laatste 60 dagen toevoegde ("Top 10 nieuwe films"), zodat de rij meewisselt met wat nieuw is. Weinig nieuwe films: Zono kijkt verder terug (120 dagen, een jaar); zonder datums: de beste films van allemaal.
+- De grote slideshow bovenaan Ontdekken loopt soepeler: de volgende slide wordt op de achtergrond voorbereid en de overgang loopt op de klok (0,4 s), ook op tragere pc's.
+- De installatie start niet twee keer tegelijk (twee installers hielden elkaars Zono.exe vast) en zegt duidelijk wanneer een virusscanner Zono.exe tegenhoudt.
 - Versienummer hoger dan de proefversie 2.4.0, zodat ook pc's met 2.4.0 deze update automatisch krijgen.
 
 ## 2.3.9

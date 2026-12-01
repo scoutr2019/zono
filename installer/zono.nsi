@@ -102,12 +102,25 @@ LangString Blocked ${LANG_DUTCH} "Zono.exe is weggehaald door je virusscanner (v
 LangString Blocked ${LANG_FRENCH} "Zono.exe a été retiré par votre antivirus (fausse alerte : Zono est nouveau et pas encore signé numériquement).$\r$\n$\r$\nRestaurez Zono.exe depuis la quarantaine et ajoutez ce dossier aux exceptions :$\r$\n$INSTDIR$\r$\n$\r$\nCliquez ensuite sur Réessayer."
 LangString Blocked ${LANG_ENGLISH} "Zono.exe was removed by your virus scanner (false alarm: Zono is new and not yet digitally signed).$\r$\n$\r$\nRestore Zono.exe from quarantine and add this folder as an exception:$\r$\n$INSTDIR$\r$\n$\r$\nThen click Retry."
 LangString Blocked ${LANG_GERMAN} "Zono.exe wurde von deinem Virenscanner entfernt (Fehlalarm: Zono ist neu und noch nicht digital signiert).$\r$\n$\r$\nHole Zono.exe aus der Quarantäne zurück und füge diesen Ordner als Ausnahme hinzu:$\r$\n$INSTDIR$\r$\n$\r$\nKlicke dann auf Wiederholen."
+LangString AlreadyRunning ${LANG_DUTCH} "De Zono-installatie is al geopend. Gebruik dat venster, of sluit het eerst."
+LangString AlreadyRunning ${LANG_FRENCH} "L'installation de Zono est déjà ouverte. Utilisez cette fenêtre ou fermez-la d'abord."
+LangString AlreadyRunning ${LANG_ENGLISH} "The Zono installer is already open. Use that window, or close it first."
+LangString AlreadyRunning ${LANG_GERMAN} "Die Zono-Installation ist bereits geöffnet. Nutze dieses Fenster oder schließe es zuerst."
 LangString CloseFirst ${LANG_DUTCH} "Zono is nog open. Klik op OK: de installatie sluit Zono af en gaat dan verder."
 LangString CloseFirst ${LANG_FRENCH} "Zono est encore ouvert. Cliquez sur OK : l'installation ferme Zono puis continue."
 LangString CloseFirst ${LANG_ENGLISH} "Zono is still open. Click OK: the installer will close Zono and then continue."
 LangString CloseFirst ${LANG_GERMAN} "Zono ist noch geöffnet. Klicke auf OK: Die Installation schließt Zono und macht dann weiter."
 
 ; No language question: NSIS picks Dutch, French, English or German from the Windows display language itself.
+
+Function .onInit
+  ; two installers at once hold each other's Zono.exe: only one may run
+  System::Call 'kernel32::CreateMutex(p 0, i 0, t "ZonoSetupRunning") p .r1 ?e'
+  Pop $R0
+  StrCmp $R0 183 0 +3  ; ERROR_ALREADY_EXISTS
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(AlreadyRunning)" /SD IDOK
+    Abort
+FunctionEnd
 
 Function StartZono
   ; start without the installer's rights and without waiting for it

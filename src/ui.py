@@ -713,6 +713,13 @@ def hero_background(art, item, size):
         base = small.resize(size, BICUBIC)
     else:
         base = hero_fallback(size)
+    shade, dark = _hero_shade(size)
+    return Image.composite(dark, base, shade)
+
+
+@lru_cache(maxsize=4)
+def _hero_shade(size):
+    """The dark fade over the left and bottom of the hero, made once per size (it costs more than the picture)."""
     mask = Image.new("L", (96, 48))
     data = []
     for y in range(48):
@@ -724,7 +731,7 @@ def hero_background(art, item, size):
             top = max(0.0, (0.2 - v) / 0.2) ** 2 * 0.45
             data.append(int(255 * max(0.2, left, bottom, top)))
     mask.putdata(data)
-    return Image.composite(Image.new("RGB", size, BG), base, mask.resize(size, BICUBIC))
+    return mask.resize(size, BICUBIC), Image.new("RGB", size, BG)
 
 
 def render_logo(height=34):

@@ -70,7 +70,7 @@ HOME_SECTIONS = (
     ("groups", T("Mijn categorieën"), T("Een rij per categorie die je volgt")),
     ("because", T("Omdat je … keek"), T("Meer uit het genre van wat je laatst keek")),
     ("country", T("Uit jouw landen"), T("Zenders en titels uit de landen die je koos")),
-    ("top", T("Top 10 films"), T("De best beoordeelde films")),
+    ("top", T("Top 10 films"), T("De best beoordeelde films die je provider onlangs toevoegde")),
     ("movies", T("Beste films"), T("Meer goed beoordeelde films")),
     ("series", T("Series"), T("De best beoordeelde series")),
     ("live", T("Live TV"), T("Zenders, met je laatste zender vooraan")),
@@ -246,6 +246,19 @@ def added_of(item):
         return 0
 
 
+def recent_top(best, now=None):
+    """Top 10: the best-rated titles the provider added in the last 60 days, so the row changes with what is new.
+    Few new titles: look further back (120 days, a year); no dates or ratings at all: the best-rated overall.
+    Returns (titles, days looked back; 0 = not limited to new titles)."""
+    now = now or time()
+    rated = [i for i in best if score(i) > 0]  # `best` is already sorted by rating
+    for days in (60, 120, 365):
+        recent = [i for i in rated if added_of(i) >= now - days * 86400]
+        if len(recent) >= 5:
+            return recent[:10], days
+    return rated[:10], 0
+
+
 def summarize(info):
     year = str(info.get("releasedate") or info.get("releaseDate") or info.get("year") or "")[:4]
     parts = [year if year.strip("0") else "", info.get("genre"), info.get("duration")]
@@ -315,6 +328,7 @@ class Zono:
         self.search_job = self.rotate_job = self.resize_job = self.layout_job = None
         self.hero_canvas = None
         self.hero_art = {}
+        self.hero_ready = {}  # hero slide backgrounds made ahead (see prepare_next_slide)
         self.guide_cache = {}
         self.epg, self.epg_generation = None, 0
         self.live_nav = self.live_layout = None
@@ -943,6 +957,7 @@ class Zono:
             self.rated[kind] = any(score(i) > 0 for i in pool)
             self.best[kind] = sorted(pool, key=lambda i: (-score(i), not art_url(i, "image")))
             self.newest[kind] = sorted((i for i in pool if added_of(i)), key=lambda i: -added_of(i))
+        self.top = {kind: recent_top(self.best[kind]) for kind in ("movie", "series")}
 
     def refresh_library(self, silent=False, quiet_toast=False):
         if not self.source or self.refreshing:
@@ -1614,15 +1629,17 @@ class Zono:
         elif hero_mode == "mine":
             featured = [i for i in self.favorites.values() if i["kind"] != "live"][:8] or with_art(movies[:14])[:5]
         else:
-            featured = (with_art(movies[:14])[:5] + with_art(series[:10])[:3]) or (movies[:5] + series[:3])
+            top_movies = self.top["movie"][0] if self.top["movie"][1] else []  # new and good first
+            pool = top_movies + [i for i in movies[:14] if i not in top_movies]
+            featured = (with_art(pool)[:5] + with_art(series[:10])[:3]) or (movies[:5] + series[:3])
         featured = featured or self.library[:1]
         if hero_mode != "off" or not self.library:
             visible = self.canvas.winfo_height() if self.canvas.winfo_height() > 1 else S(800)
             canvas = self.hero(featured, height=max(S(460), min(S(700), int(visible * .74))))
             for kind, noun in (("movie", T("Nr. {} in films")), ("series", T("Nr. {} in series"))):
-                if self.rated.get(kind):
-                    for rank, item in enumerate(self.best[kind][:10], 1):
-                        canvas.ranks[item["id"]] = (rank, noun)
+                top = self.top[kind][0] if kind == "movie" else self.best[kind][:10] if self.rated.get(kind) else []
+                for rank, item in enumerate(top, 1):
+                    canvas.ranks[item["id"]] = (rank, noun)
         else:
             tk.Frame(self.content, bg=BG, height=S(40)).pack(fill="x")
         if not self.library:
@@ -1691,13 +1708,17 @@ class Zono:
                 if len(titles) >= 4:
                     self.section(T('Films en series · {}').format(countries.name(code)), titles[:size])
 
+        top_movies, top_days = self.top["movie"]
+
         def top_row():
-            if self.rated.get("movie") and len(movies) >= 3:
-                self.section(T("Top 10 films vandaag"), movies[:10], more="movie", ranked=True)
+            if len(top_movies) >= 3:
+                self.section(T("Top 10 nieuwe films") if top_days else T("Top 10 films"), top_movies, more="movie",
+                             ranked=True)
 
         def movies_row():
             if movies:
-                rest = movies[10:10 + size] if self.rated.get("movie") and len(movies) > 16 else movies[:size]
+                shown = {i["id"] for i in top_movies}
+                rest = [i for i in movies if i["id"] not in shown][:size] if self.rated.get("movie") else movies[:size]
                 self.section(T("Beste films") if self.rated.get("movie") else T("Films"), rest, more="movie")
 
         def series_row():
@@ -2156,6 +2177,7 @@ class Zono:
         canvas.hero_h = height
         canvas.button_id = 0
         canvas.elapsed = 0
+        canvas.preparing = None
         self.hero_canvas = canvas
         canvas.bind("<Configure>", lambda _: self.draw_hero(canvas))
         for item in items:
@@ -2217,6 +2239,8 @@ class Zono:
                 hovered = False
             if not hovered and not self.player_view and not self.sheet_close:
                 canvas.elapsed += 100
+            if canvas.elapsed >= self.slide_ms() - 2000:
+                self.prepare_next_slide(canvas)
             if canvas.elapsed >= self.slide_ms():
                 canvas.elapsed = 0
                 canvas.index = (canvas.index + 1) % len(canvas.items)
@@ -2227,6 +2251,35 @@ class Zono:
                 canvas.coords("dotfill", x0, y, x0 + (x1 - x0) * canvas.elapsed / max(1, self.slide_ms()), y)
             self.rotate_job = self.root.after(100, tick)
         self.rotate_job = self.root.after(100, tick)
+
+    def hero_picture(self, item, size):
+        """Background of a hero slide: ready-made when the next slide was prepared in the background."""
+        art = self.hero_art.get(item["id"]) if item else None
+        key = (item["id"] if item else None, size, id(art))
+        ready = self.hero_ready.get(key)
+        if ready is None:
+            ready = ui.hero_background(art, item, size)
+            self.keep_hero_picture(key, ready)
+        return ready
+
+    def keep_hero_picture(self, key, picture):
+        self.hero_ready[key] = picture
+        while len(self.hero_ready) > 6:
+            self.hero_ready.pop(next(iter(self.hero_ready)))
+
+    def prepare_next_slide(self, canvas):
+        """Make the next slide's background on a worker thread, so changing slides does not stutter."""
+        if not canvas.items or len(canvas.items) < 2:
+            return
+        item = canvas.items[(canvas.index + 1) % len(canvas.items)]
+        size = (max(1, canvas.winfo_width()), canvas.hero_h)
+        art = self.hero_art.get(item["id"])
+        key = (item["id"], size, id(art))
+        if key in self.hero_ready or canvas.preparing == key:
+            return
+        canvas.preparing = key
+        self.run(lambda: ui.hero_background(art, item, size), lambda picture: self.keep_hero_picture(key, picture),
+                 lambda _: None, artwork=True)
 
     def feature(self, canvas, index):
         canvas.index = index
@@ -2261,8 +2314,7 @@ class Zono:
         canvas.keep = []
         canvas.dot = None
         canvas.configure(cursor="")
-        art = self.hero_art.get(item["id"]) if item else None
-        background = ui.hero_background(art, item, (width, height))
+        background = self.hero_picture(item, (width, height))
         canvas.token = getattr(canvas, "token", 0) + 1
         token = canvas.token
         old = getattr(canvas, "bg_pil", None)
@@ -2272,15 +2324,19 @@ class Zono:
         canvas.photo = ImageTk.PhotoImage(start)
         canvas.create_image(0, 0, image=canvas.photo, anchor="nw")
         if start is not background:
-            def frame(step=1):
+            began = monotonic()
+
+            def frame():
                 if not canvas.winfo_exists() or canvas.token != token:
                     return
-                amount = step / 7
+                # by the clock, not by steps: a slow PC shows fewer frames but the fade still takes 0.4 s
+                amount = min(1.0, (monotonic() - began) / 0.4)
+                amount = amount * amount * (3 - 2 * amount)  # ease in and out
                 # paint into the same image instead of swapping images: no flash between frames
                 canvas.photo.paste(background if amount >= 1 else Image.blend(old, background, amount))
                 if amount < 1:
-                    canvas.after(30, lambda: frame(step + 1))
-            canvas.after(10, frame)
+                    canvas.after(16, frame)
+            canvas.after(16, frame)
         x = S(56)
         if canvas.detail:
             self.canvas_button(canvas, S(32), S(28), self.back, group="fixed", icon="back", h=42, kind="glass")
