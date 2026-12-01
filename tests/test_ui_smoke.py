@@ -179,6 +179,30 @@ class Smoke(unittest.TestCase):
             self.pump(0.25)
         self.assert_clean("scrolling")
 
+    def test_7b_scrolling_glides_and_stops(self):
+        """Scrolling moves by the pixel (a 24 px step made it jump) and the animation ends on its target."""
+        z = self.zono
+        z.select("home")
+        self.pump(1.5)
+        z.canvas.yview_moveto(0)
+        self.pump(0.2)
+        z.smooth_scroll(137)  # not a multiple of any step
+        self.pump(1.2)
+        total = z.canvas.bbox("all")[3]
+        self.assertIsNone(z.scroll_job, "the scroll animation should have stopped")
+        self.assertAlmostEqual(z.canvas.yview()[0] * total, 137, delta=1.5)
+        self.assertFalse(z.scrolling())
+
+    def test_7c_home_rows_are_light(self):
+        """Rows draw their cards on one canvas: hundreds of widgets made scrolling stutter on Windows."""
+        z = self.zono
+        z.select("home")
+        self.pump(1.5)
+
+        def count(widget):
+            return 1 + sum(count(child) for child in widget.winfo_children())
+        self.assertLess(count(z.content), 200)
+
     def test_8b_updates_button(self):
         """Sidebar button under Settings: shows it is searching, and opens the restart panel when an update is ready."""
         z = self.zono

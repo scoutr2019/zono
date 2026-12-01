@@ -1,5 +1,6 @@
 import ctypes
 import faulthandler
+import math
 import os
 import re
 import traceback
@@ -45,7 +46,7 @@ import telemetry
 import updater
 from i18n import T
 
-VERSION = "2.4.2"
+VERSION = "2.4.3"
 TABS = {"home": T("Ontdekken"), "live": T("Live TV"), "guide": T("TV-gids"), "movie": T("Films"), "series": T("Series"),
         "favorites": T("Favorieten"), "downloads": T("Downloads"), "settings": T("Instellingen")}
 SAFE_MODE = False
@@ -385,7 +386,9 @@ class Zono:
         main = tk.Frame(root, bg=BG)
         main.pack(side="left", fill="both", expand=True)
         self.main = main
-        self.canvas = tk.Canvas(main, bg=BG, highlightthickness=0, yscrollincrement=S(24))
+        # yscrollincrement=1: Tk rounds every scroll position to this step, so anything bigger makes smooth scrolling
+        # jump (it was 24 px) and could keep the scroll animation from ever reaching its end
+        self.canvas = tk.Canvas(main, bg=BG, highlightthickness=0, yscrollincrement=1)
         scrollbar = ttk.Scrollbar(main, orient="vertical", command=self.canvas.yview, style="Zono.Vertical.TScrollbar")
         scrollbar.pack(side="right", fill="y")
         self.canvas.pack(side="left", fill="both", expand=True)
@@ -1335,7 +1338,7 @@ class Zono:
         try:
             # a time budget instead of a count: pictures arrive in bursts and each one costs the screen thread a
             # little, so hand over what fits in ~12 ms and keep the rest for the next round (smooth scrolling)
-            budget = perf_counter() + 0.012
+            budget = perf_counter() + (0.004 if self.scrolling() else 0.012)  # while scrolling, frames come first
             for _ in range(32):
                 if self.results.empty() or perf_counter() > budget:
                     break
@@ -1398,6 +1401,7 @@ class Zono:
         if self.scroll_job:
             self.root.after_cancel(self.scroll_job)
             self.scroll_job, self.scroll_target = None, None
+            fine_timer("scroll", False)
         self.listeners.pop("slot", None)
         if self.stage_mode == "slot":
             self.stage_mode, self.stage_target = "mini", None
@@ -1483,7 +1487,7 @@ class Zono:
         if extra:
             Pill(holder, extra[0], extra[2], kind="ghost", icon="search", h=34, px=11.5,
                  badge=number(extra[1])).pack(side="right", padx=(S(10), 0))
-        strip = tk.Canvas(holder, bg=BG, height=S(34), highlightthickness=0, xscrollincrement=S(40))
+        strip = tk.Canvas(holder, bg=BG, height=S(34), highlightthickness=0, xscrollincrement=1)
         strip.hscroll = True
         strip.pack(side="left", fill="x", expand=True)
         inner = tk.Frame(strip, bg=BG)
@@ -2325,9 +2329,11 @@ class Zono:
         canvas.create_image(0, 0, image=canvas.photo, anchor="nw")
         if start is not background:
             began = monotonic()
+            fine_timer("fade", True)
 
             def frame():
                 if not canvas.winfo_exists() or canvas.token != token:
+                    fine_timer("fade", False)
                     return
                 # by the clock, not by steps: a slow PC shows fewer frames but the fade still takes 0.4 s
                 amount = min(1.0, (monotonic() - began) / 0.4)
@@ -2336,6 +2342,8 @@ class Zono:
                 canvas.photo.paste(background if amount >= 1 else Image.blend(old, background, amount))
                 if amount < 1:
                     canvas.after(16, frame)
+                else:
+                    fine_timer("fade", False)
             canvas.after(16, frame)
         x = S(56)
         if canvas.detail:
@@ -2531,7 +2539,7 @@ class Zono:
             box = tk.Frame(cast_holder, bg=BG)
             box.pack(fill="x", padx=S(56), pady=(S(14), S(18)))
             label(box, T("Cast"), 16, TEXT, BG, True).pack(anchor="w", pady=(0, S(12)))
-            rail = tk.Canvas(box, bg=BG, highlightthickness=0, height=S(150), xscrollincrement=S(40))
+            rail = tk.Canvas(box, bg=BG, highlightthickness=0, height=S(150), xscrollincrement=1)
             rail.hscroll = True
             rail.pack(fill="x")
             strip = tk.Frame(rail, bg=BG)
@@ -3362,23 +3370,24 @@ class Zono:
                 Pill(block, T('Meer tonen  ·  nog {}').format(number(len(entries) - self.limit)), self.more, kind="ghost").pack(
                     side="bottom", anchor="w")
             return
-        rail = tk.Canvas(block, bg=BG, highlightthickness=0, height=S(40), xscrollincrement=S(44))
+        # The whole row is one canvas with the cards drawn on it, not 4 widgets per card: a page of rows has a
+        # few dozen widgets instead of hundreds, and Tk scrolls that much more smoothly (on Windows above all).
+        rail = tk.Canvas(block, bg=BG, highlightthickness=0, height=S(40), xscrollincrement=1)
         rail.hscroll = True
         rail.pack(fill="x")
-        strip = tk.Frame(rail, bg=BG)
-        rail.create_window(0, 0, window=strip, anchor="nw")
-        strip.bind("<Configure>", lambda _: rail.configure(scrollregion=(0, 0, strip.winfo_reqwidth(), strip.winfo_reqheight()),
-                                                             height=strip.winfo_reqheight()))
+        rail.cards, rail.right, rail.bottom = [], 0, 0
         shown = list(enumerate(entries[:20], 1))
 
         def add(start):
-            if not strip.winfo_exists():
+            if not rail.winfo_exists():
                 return
             for position, item in shown[start:start + 6]:
-                tile = self.card(strip, item, None, entries, rank=position if ranked else None)
-                tile.pack(side="left", padx=(0, S(18)), anchor="n")
+                tile = self.rail_card(rail, rail.right, item, entries, rank=position if ranked else None)
+                rail.right = tile.right + S(18)
+                rail.bottom = max(rail.bottom, tile.bottom)
                 if on_card:
                     on_card(tile, item)
+            rail.configure(scrollregion=(0, 0, rail.right, rail.bottom), height=rail.bottom)
             if start + 6 < len(shown):
                 self.defer(lambda: add(start + 6))
         add(0)
@@ -3410,20 +3419,7 @@ class Zono:
         art.pack(anchor="w")
         title = label(tile, elide(item["title"], 10, w, True), 10, TEXT, BG, True, cursor="hand2")
         title.pack(anchor="w", pady=(S(9), 0), padx=(offset, 0))
-        if item["id"] in self.watched and ratio is None:
-            subtitle = T("✓ Gezien  ·  ") + KIND_LABEL.get(item["kind"], "")
-        elif ratio is not None:
-            subtitle = minutes_left(watched["duration"] - watched["time"])
-        elif live:
-            cached = self.guide_cache.get(item.get("sid"))
-            now = current_program(cached[1]) if cached else None
-            subtitle = T('Nu: {}').format(now['title']) if now and now["title"] else str(item.get("group") or T("Live TV"))
-        else:
-            group = str(item.get("group") or "")
-            subtitle = KIND_LABEL.get(item["kind"], "") + (f"  ·  {group}" if group and group != "Overige" else "")
-            if score(item) > 0:
-                subtitle = f"★ {score(item):.1f}  ·  " + subtitle
-        sub = label(tile, elide(subtitle, 9, w), 9, MUTED)
+        sub = label(tile, elide(self.card_subtitle(item, watched, ratio), 9, w), 9, MUTED)
         sub.pack(anchor="w", pady=(1, 0), padx=(offset, 0))
 
         def set_now(rows):
@@ -3445,6 +3441,65 @@ class Zono:
             widget.bind("<ButtonRelease-1>", lambda _: action())
         self.load_art(art, item, (w, h), ratio, rank)
         return tile
+
+    def card_subtitle(self, item, watched, ratio):
+        if item["id"] in self.watched and ratio is None:
+            return T("✓ Gezien  ·  ") + KIND_LABEL.get(item["kind"], "")
+        if ratio is not None:
+            return minutes_left(watched["duration"] - watched["time"])
+        if item["kind"] == "live":
+            cached = self.guide_cache.get(item.get("sid"))
+            now = current_program(cached[1]) if cached else None
+            return T('Nu: {}').format(now['title']) if now and now["title"] else str(item.get("group") or T("Live TV"))
+        group = str(item.get("group") or "")
+        subtitle = KIND_LABEL.get(item["kind"], "") + (f"  ·  {group}" if group and group != "Overige" else "")
+        return f"★ {score(item):.1f}  ·  " + subtitle if score(item) > 0 else subtitle
+
+    def rail_card(self, rail, x, item, playlist=None, rank=None):
+        """One card drawn on a row canvas: poster (with rank number), title and a line under it. Looks and works
+        like card(), without its four widgets."""
+        live = item["kind"] == "live"
+        w, h = (S(WIDE[0]), S(WIDE[1])) if live else (S(CARD[0]), S(CARD[1]))
+        watched = self.progress.get(item["id"], {})
+        ratio = max(0, min(1, watched["time"] / watched["duration"])) if watched.get("duration") else None
+        offset = 0
+        if rank:
+            number_w, overlap = ui.rank_geometry(rank, h)
+            offset = number_w - overlap
+            first = ui.rank_placeholder(rank, w, h)
+        else:
+            first = ui.placeholder_photo(w, h)
+        tag = f"card{len(rail.cards)}"
+        picture = CanvasPicture(rail, rail.create_image(x, 0, image=first, anchor="nw", tags=(tag,)), first)
+        top = h + S(9)
+        title = rail.create_text(x + offset, top, text=elide(item["title"], 10, w, True), fill=TEXT, anchor="nw",
+                                 font=(FONT, 10, "bold"), tags=(tag,))
+        top += ui.tk_font(10, True).metrics("linespace") + 1
+        sub = rail.create_text(x + offset, top, text=elide(self.card_subtitle(item, watched, ratio), 9, w), fill=MUTED,
+                               anchor="nw", font=(FONT, 9))
+        picture.right = x + first.width()
+        picture.bottom = top + ui.tk_font(9).metrics("linespace") + S(2)
+
+        def set_now(rows):
+            current = current_program(rows)
+            if current and current["title"] and rail.winfo_exists():
+                rail.itemconfigure(sub, text=elide(T('Nu: {}').format(current['title']), 9, w), fill=SOFT)
+        picture.set_now = set_now
+
+        def hover(flag):
+            picture.hovered = flag
+            if rail.winfo_exists():
+                picture.configure(image=picture.photos[1 if flag else 0])
+                rail.itemconfigure(title, fill=ACCENT_SOFT if flag else TEXT)
+                rail.configure(cursor="hand2" if flag else "")
+        lives = [i for i in (playlist or []) if i["kind"] == "live"]
+        action = (lambda: self.open_player(item, lives)) if live else (lambda: self.show_detail(item))
+        rail.tag_bind(tag, "<Enter>", lambda _: hover(True))
+        rail.tag_bind(tag, "<Leave>", lambda _: hover(False))
+        rail.tag_bind(tag, "<ButtonRelease-1>", lambda _: action())
+        rail.cards.append(picture)
+        self.load_art(picture, item, (w, h), ratio, rank)
+        return picture
 
     def load_art(self, widget, item, size, ratio=None, rank=None):
         url = art_url(item, "image")
@@ -4330,7 +4385,7 @@ class Zono:
         left = tk.Frame(wrap, bg=BG, width=left_w)
         left.pack(side="left", fill="y")
         left.pack_propagate(False)
-        timeline = tk.Canvas(wrap, bg=BG, height=height, highlightthickness=0, xscrollincrement=S(30))
+        timeline = tk.Canvas(wrap, bg=BG, height=height, highlightthickness=0, xscrollincrement=1)
         timeline.hscroll = True
         timeline.pack(side="left", fill="x", expand=True)
         timeline.configure(scrollregion=(0, 0, total_w, height))
@@ -4338,8 +4393,8 @@ class Zono:
 
         def scroll_to(x):
             timeline.xview_moveto(max(0, x) / total_w)
-        Pill(tools, "", lambda: timeline.xview_scroll(10, "units"), kind="ghost", icon="next", h=34).pack(side="right")
-        Pill(tools, "", lambda: timeline.xview_scroll(-10, "units"), kind="ghost", icon="back", h=34).pack(side="right", padx=S(8))
+        Pill(tools, "", lambda: self.glide(timeline, S(300)), kind="ghost", icon="next", h=34).pack(side="right")
+        Pill(tools, "", lambda: self.glide(timeline, -S(300)), kind="ghost", icon="back", h=34).pack(side="right", padx=S(8))
         if self.guide_day == 0:
             Pill(tools, T("Nu"), lambda: scroll_to(now_x - S(160)), kind="chip", icon="clock", h=34, px=11.5).pack(side="right")
         if archive:
@@ -5382,7 +5437,14 @@ class Zono:
 
     def queue_search_look(self):
         if not getattr(self, "search_look_job", None):
-            self.search_look_job = self.root.after(16, self.refresh_search_look)
+            # while the page scrolls, draw the round search button once it stops instead of every frame
+            self.search_look_job = self.root.after(120 if self.scrolling() else 16, self.search_look_when_still)
+
+    def search_look_when_still(self):
+        if self.scrolling() and not self.search_open:
+            self.search_look_job = self.root.after(60, self.search_look_when_still)
+            return
+        self.refresh_search_look()
 
     def refresh_search_look(self, field_width=None):
         """Redraw the search button / field / results onto whatever is behind them."""
@@ -5634,23 +5696,43 @@ class Zono:
         top = self.canvas.yview()[0] * total
         base = self.scroll_target if self.scroll_job and self.scroll_target is not None else top
         self.scroll_target = max(0, min(total - view, base + pixels))
+        self.scrolling_until = monotonic() + 0.3
         if not self.scroll_job:
+            self.scroll_last = monotonic()
+            fine_timer("scroll", True)
             self.scroll_job = self.root.after(0, self.scroll_step)
 
     def scroll_step(self):
+        """One frame of smooth scrolling, by the clock: a late frame moves further instead of slowing it all down."""
         self.scroll_job = None
         box = self.canvas.bbox("all")
         if not box or self.scroll_target is None:
+            self.scroll_target = None
+            fine_timer("scroll", False)
             return
+        now = monotonic()
+        elapsed, self.scroll_last = min(0.05, now - self.scroll_last), now
+        self.scrolling_until = now + 0.3
         total = box[3]
         top = self.canvas.yview()[0] * total
         difference = self.scroll_target - top
-        if abs(difference) < 3:
+        if abs(difference) < 1.5:
             self.canvas.yview_moveto(self.scroll_target / total)
             self.scroll_target = None
+            fine_timer("scroll", False)
             return
-        self.canvas.yview_moveto((top + difference * 0.35) / total)
-        self.scroll_job = self.root.after(16, self.scroll_step)
+        follow = 1 - math.exp(-elapsed / 0.07)  # covers ~63 % of the way every 70 ms, whatever the frame rate
+        self.canvas.yview_moveto((top + difference * max(follow, 0.08)) / total)
+        if self.canvas.yview()[0] * total == top and elapsed > 0:  # the last pixel or the end of the page: done
+            self.canvas.yview_moveto(self.scroll_target / total)
+            self.scroll_target = None
+            fine_timer("scroll", False)
+            return
+        self.scroll_job = self.root.after(8, self.scroll_step)
+
+    def scrolling(self):
+        """True while the page moves (and just after): heavy screen work can wait a moment."""
+        return monotonic() < getattr(self, "scrolling_until", 0)
 
     def defer(self, function):
         self.deferred.append((self.generation, function))
@@ -6040,18 +6122,23 @@ class Zono:
         canvas.glide_target = target
         if getattr(canvas, "glide_job", None):
             canvas.after_cancel(canvas.glide_job)
-        steps = 14
+        began = monotonic()
+        fine_timer(("glide", id(canvas)), True)
 
-        def step(index=1):
+        def step():
             if not canvas.winfo_exists():
+                fine_timer(("glide", id(canvas)), False)
                 return
-            amount = 1 - (1 - index / steps) ** 3  # ease out
+            self.scrolling_until = monotonic() + 0.3
+            progress = min(1.0, (monotonic() - began) / 0.38)  # by the clock: 0.38 s on every PC
+            amount = 1 - (1 - progress) ** 3  # ease out
             canvas.xview_moveto((start + (target - start) * amount) / total)
-            if index < steps:
-                canvas.glide_job = canvas.after(14, lambda: step(index + 1))
+            if progress < 1:
+                canvas.glide_job = canvas.after(8, step)
             else:
                 canvas.glide_job = None
                 canvas.glide_target = target
+                fine_timer(("glide", id(canvas)), False)
         step()
 
     def remember_progress(self, ended=False):
@@ -7691,6 +7778,45 @@ class Zono:
 
 FREEZE_SECONDS = 45  # the screen thread did not answer this long: write down where every thread was
 _CRASH_FILE = None
+
+
+_FINE_TIMER = set()
+
+
+def fine_timer(reason, on):
+    """Windows runs timers every 15.6 ms: after(16) really waits 31 ms, so scrolling and fades stutter at about
+    32 frames a second. While something moves, ask Windows for 1 ms timers; back to normal when all is still."""
+    if os.name != "nt":
+        return
+    before = bool(_FINE_TIMER)
+    (_FINE_TIMER.add if on else _FINE_TIMER.discard)(reason)
+    if before == bool(_FINE_TIMER):
+        return
+    try:
+        winmm = ctypes.windll.winmm
+        (winmm.timeBeginPeriod if _FINE_TIMER else winmm.timeEndPeriod)(1)
+    except (AttributeError, OSError):
+        pass
+
+
+class CanvasPicture:
+    """A picture drawn on a canvas that load_art() can treat like a Label: configure(image=...), winfo_exists()."""
+
+    def __init__(self, canvas, item, first):
+        self.canvas, self.item = canvas, item
+        self.photos, self.hovered = (first, first), False
+        self.right = self.bottom = 0
+        self.set_now = lambda rows: None
+
+    def configure(self, image):
+        self.canvas.itemconfigure(self.item, image=image)
+        self.shown = image  # the canvas keeps no reference of its own
+
+    def winfo_exists(self):
+        try:
+            return bool(self.canvas.winfo_exists())
+        except tk.TclError:
+            return False
 
 
 def clear_running_flag():

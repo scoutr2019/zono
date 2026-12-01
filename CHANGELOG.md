@@ -1,5 +1,14 @@
 # Wijzigingen
 
+## 2.4.3
+Soepeler scrollen.
+- De pagina scrolt nu per pixel. Voorheen sprong hij telkens 24 pixels, waardoor scrollen schokkerig aanvoelde, en bleef de scroll-animatie na elke draai aan het wieltje op de achtergrond doorlopen.
+- Op Windows vraagt Zono tijdens het scrollen en bij overgangen om nauwkeurige timers: standaard tikt Windows maar om de 15,6 ms, waardoor Zono maar ongeveer 30 beelden per seconde haalde.
+- Scrollen loopt op de klok: een beeld dat wat later komt, schuift verder in plaats van alles te vertragen.
+- Rijen op Ontdekken tekenen hun kaarten op één vlak: de startpagina bestaat uit zo'n 80 onderdelen in plaats van 810, wat Windows veel sneller verplaatst.
+- Tijdens het scrollen wachten binnenkomende posters en het zoekknopje even, zodat elk beeld op tijd klaar is.
+- Zijwaarts scrollen in rijen en de pijltjes in de tv-gids glijden nu ook vloeiend.
+
 ## 2.4.2
 - Top 10 op Ontdekken: nu de best beoordeelde films die je provider de laatste 60 dagen toevoegde ("Top 10 nieuwe films"), zodat de rij meewisselt met wat nieuw is. Weinig nieuwe films: Zono kijkt verder terug (120 dagen, een jaar); zonder datums: de beste films van allemaal.
 - De grote slideshow bovenaan Ontdekken loopt soepeler: de volgende slide wordt op de achtergrond voorbereid en de overgang loopt op de klok (0,4 s), ook op tragere pc's.
