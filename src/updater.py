@@ -1,7 +1,7 @@
 """Automatic updates from the GitHub releases of Zono.
 
 How it works:
-1. Zono asks GitHub for the newest release (at most once per start, in the background).
+1. Zono asks GitHub for the newest release (12 s after start and every 4 hours, in the background).
 2. When it is newer than the running version, its `Zono.exe` is downloaded to %LOCALAPPDATA%\\Zono\\Zono.exe
    (checked: size, SHA-256 that GitHub publishes for the file, a real Windows program).
 3. Zono offers "Herstarten": the new Zono.exe starts and this one closes. Users never uninstall anything.
@@ -107,6 +107,10 @@ def release_notes(body, language="nl"):
     return (parts.get(language) or parts.get("nl") or plain)[:8]
 
 
+class Blocked(OSError):
+    """The new Zono.exe was written but is gone or cannot be used: almost always a virus scanner (false alarm)."""
+
+
 def _check_link(url):
     parts = urlsplit(url)
     if parts.scheme != "https" or parts.hostname not in ALLOWED_HOSTS:
@@ -120,7 +124,11 @@ def download(info, progress=None, cancel=None):
     part = ROOT / "Zono.exe.part"
     digest, received = hashlib.sha256(), 0
     request = Request(info["url"], headers={"User-Agent": "Zono-updater", "Accept": "application/octet-stream"})
-    with urlopen(request, timeout=30) as response, part.open("wb") as output:
+    try:
+        output = part.open("wb")
+    except PermissionError as error:
+        raise Blocked(f"kan {part.name} niet schrijven: {error}") from error
+    with urlopen(request, timeout=30) as response, output:
         _check_link(response.geturl())  # GitHub redirects to its file servers: those must be GitHub's too
         while True:
             if cancel is not None and cancel.is_set():
@@ -134,6 +142,8 @@ def download(info, progress=None, cancel=None):
             if progress:
                 progress(received, info.get("size") or 0)
     try:
+        if not part.is_file():
+            raise Blocked("de download werd weggehaald (virusscanner?)")
         if info.get("size") and received != info["size"]:
             raise ValueError(f"onvolledige download ({received} van {info['size']} bytes)")
         if info.get("sha256") and digest.hexdigest() != info["sha256"]:
@@ -143,7 +153,12 @@ def download(info, progress=None, cancel=None):
                 raise ValueError("de download is geen Windows-programma")
         if received < 5_000_000:
             raise ValueError("de download is te klein")
-        replace_installed(part)
+        try:
+            replace_installed(part)
+        except PermissionError as error:
+            raise Blocked(f"kan Zono.exe niet vervangen: {error}") from error
+        if not INSTALLED.is_file():
+            raise Blocked("de nieuwe Zono.exe werd weggehaald (virusscanner?)")
     except Exception:
         part.unlink(missing_ok=True)
         raise

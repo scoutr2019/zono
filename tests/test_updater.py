@@ -115,6 +115,31 @@ class Updates(unittest.TestCase):
         with self.answer(FakeResponse(PROGRAM, url="https://evil.example/x")), self.assertRaises(ValueError):
             updater.download(info)
 
+    def test_virus_scanner_removing_the_download_is_reported(self):
+        """A virus scanner that quarantines the new Zono.exe must not look like 'no update'."""
+        with self.answer(release()):
+            info = updater.latest()
+        real = updater.replace_installed
+
+        def scanner_takes_it(part):
+            real(part)
+            updater.INSTALLED.unlink()  # quarantined right after it was put in place
+        with self.answer(PROGRAM), mock.patch.object(updater, "replace_installed", scanner_takes_it), \
+                self.assertRaises(updater.Blocked):
+            updater.download(info)
+        self.assertNotEqual(updater.installed_version(), "2.3.0")
+
+    def test_locked_zono_exe_is_reported_as_blocked(self):
+        with self.answer(release()):
+            info = updater.latest()
+
+        def locked(part):
+            raise PermissionError(13, "Access is denied")
+        with self.answer(PROGRAM), mock.patch.object(updater, "replace_installed", locked), \
+                self.assertRaises(updater.Blocked):
+            updater.download(info)
+        self.assertFalse((updater.ROOT / "Zono.exe.part").exists())
+
     def test_running_exe_is_moved_aside(self):
         updater.INSTALLED.write_bytes(b"MZold")
         new = updater.ROOT / "new.exe"

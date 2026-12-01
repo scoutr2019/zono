@@ -46,7 +46,7 @@ import telemetry
 import updater
 from i18n import T
 
-VERSION = "2.4.3"
+VERSION = "2.4.4"
 TABS = {"home": T("Ontdekken"), "live": T("Live TV"), "guide": T("TV-gids"), "movie": T("Films"), "series": T("Series"),
         "favorites": T("Favorieten"), "downloads": T("Downloads"), "settings": T("Instellingen")}
 SAFE_MODE = False
@@ -317,7 +317,11 @@ class Zono:
         self.detail_item = None
         self.feature_index = 0
         self.results = SimpleQueue()
-        self.workers = ThreadPoolExecutor(max_workers=2)
+        # Quick work someone waits for (film info, episodes, subtitles) never queues behind slow background work:
+        # fetching a library of 80 000 titles or a 90 MB update used to take both workers for minutes.
+        self.workers = ThreadPoolExecutor(max_workers=3)
+        self.background_workers = ThreadPoolExecutor(max_workers=2)  # library, saving, sync, statistics
+        self.update_workers = ThreadPoolExecutor(max_workers=1)  # looking for and downloading updates
         self.art_workers = ThreadPoolExecutor(max_workers=5)
         self.art_lock = threading.BoundedSemaphore(3)
         self.art_fix, self.art_fix_saved, self.art_fix_dirty = {}, monotonic(), False
@@ -417,7 +421,9 @@ class Zono:
         root.after(50, self.poll)
         root.after(5000, self.recording_tick)
         self.update_info, self.update_state = None, "idle"
+        self.update_waiting, self.update_progress = False, 0
         root.after(12000, lambda: self.check_update(quiet=True))
+        root.after(4 * 3600 * 1000, self.update_every)
         root.after(20000, self.send_ping)
         root.after(300000, self.sync_every)
         root.after(4000, self.after_update)
@@ -517,7 +523,7 @@ class Zono:
             self.root.after(900, lambda: self.toast(T("Zono werd vorige keer niet goed afgesloten · veilige start: live pauzeren staat even uit"),
                                                     "info"))
         if data.needs_protection(state):
-            self.run(lambda: data.save_state(state), lambda _: None, lambda _: None)
+            self.run(lambda: data.save_state(state), lambda _: None, lambda _: None, executor=self.background_workers)
         self.share_token = self.preferences.get("share_token") or ""
         if not self.share_token:
             self.share_token = uuid4().hex[:12]
@@ -926,6 +932,11 @@ class Zono:
                 return (chosen.index(code) if code in chosen else len(chosen), 0 if is_uhd(item) else 1)
             live = sorted((i for i in result if i.get("kind") == "live"), key=rank)
             result = live + [i for i in result if i.get("kind") != "live"]
+        return result
+
+    def sync_titles(self, result):
+        """Favourites and "Verder kijken" show the same (tidied) names as the library. Screen thread only."""
+        clean = self.preferences.get("clean_names", True)
         shown = {i["id"]: i for i in result}
         for key, favorite in list(getattr(self, "favorites", {}).items()):
             if key in shown and favorite.get("title") != shown[key]["title"]:
@@ -939,28 +950,37 @@ class Zono:
                          else countries.clean_title(str(item.get("title", ""))))
                 if title != item.get("title"):
                     self.progress[key] = dict(entry, item=dict(item, title=title))
-        return result
 
-    def set_library(self, library):
-        self.raw_library = library
-        library = self.present_channels(self.apply_countries(library))
+    def prepare_library(self, library):
+        """Everything set_library() needs, worked out from a provider list. Touches no widgets, so it can run on a
+        worker thread: with 80 000 titles this takes seconds on a slow PC, and the screen must not freeze."""
+        shown = self.present_channels(self.apply_countries(library))
         words = self.blocked_words() if self.profile else ()
         if words:
-            library = [i for i in library
-                       if not any(w in f"{i.get('group', '')} {i.get('title', '')}".casefold() for w in words)]
-        self.library = library
-        self.search_pool = [(str(i.get("title", "")).casefold(), i) for i in library]
-        self.search_cache = ("", None)
-        self.by_kind = {"live": [], "movie": [], "series": []}
-        for item in library:
-            self.by_kind.setdefault(item.get("kind"), []).append(item)
-        self.best, self.rated, self.newest = {}, {}, {}
+            shown = [i for i in shown
+                     if not any(w in f"{i.get('group', '')} {i.get('title', '')}".casefold() for w in words)]
+        by_kind = {"live": [], "movie": [], "series": []}
+        for item in shown:
+            by_kind.setdefault(item.get("kind"), []).append(item)
+        best, rated, newest = {}, {}, {}
         for kind in ("movie", "series"):
-            pool = self.by_kind.get(kind, [])
-            self.rated[kind] = any(score(i) > 0 for i in pool)
-            self.best[kind] = sorted(pool, key=lambda i: (-score(i), not art_url(i, "image")))
-            self.newest[kind] = sorted((i for i in pool if added_of(i)), key=lambda i: -added_of(i))
-        self.top = {kind: recent_top(self.best[kind]) for kind in ("movie", "series")}
+            pool = by_kind.get(kind, [])
+            rated[kind] = any(score(i) > 0 for i in pool)
+            best[kind] = sorted(pool, key=lambda i: (-score(i), not art_url(i, "image")))
+            newest[kind] = sorted((i for i in pool if added_of(i)), key=lambda i: -added_of(i))
+        return {"raw": library, "library": shown, "by_kind": by_kind, "best": best, "rated": rated, "newest": newest,
+                "top": {kind: recent_top(best[kind]) for kind in ("movie", "series")},
+                "search_pool": [(str(i.get("title", "")).casefold(), i) for i in shown]}
+
+    def set_library(self, library, prepared=None):
+        view = prepared if prepared is not None and prepared["raw"] is library else self.prepare_library(library)
+        self.raw_library = library
+        self.library = view["library"]
+        self.search_pool = view["search_pool"]
+        self.search_cache = ("", None)
+        self.by_kind, self.best, self.rated = view["by_kind"], view["best"], view["rated"]
+        self.newest, self.top = view["newest"], view["top"]
+        self.sync_titles(self.library)
 
     def refresh_library(self, silent=False, quiet_toast=False):
         if not self.source or self.refreshing:
@@ -982,10 +1002,10 @@ class Zono:
             new_state = {"revision": uuid4().hex, "library": entries, "source": source,
                          "favorites": self.favorites, "progress": self.progress}
 
-            def saved(_):
+            def saved(prepared):
                 self.refreshing = False
                 self.state = new_state
-                self.set_library(entries)
+                self.set_library(entries, prepared)
                 self.hero_art.clear()
                 try:
                     self.save_activity()
@@ -996,8 +1016,11 @@ class Zono:
                     self.render()  # a background refresh does not rebuild the page you are looking at
                 if not silent or quiet_toast:
                     self.toast(T('Bibliotheek bijgewerkt  ·  {} titels').format(number(len(entries))), "refresh")
-            self.run(lambda: data.save_state(new_state), saved, failed)
-        self.run(lambda: data.catalog(source), loaded, failed)
+            def save_and_prepare():
+                data.save_state(new_state)
+                return self.prepare_library(entries)  # the heavy part, here instead of on the screen thread
+            self.run(save_and_prepare, saved, failed, executor=self.background_workers)
+        self.run(lambda: data.catalog(source), loaded, failed, executor=self.background_workers)
 
     # ------------------------------------------------------------ chrome
 
@@ -2692,20 +2715,32 @@ class Zono:
                 self.update_sheet()  # asked for it: show what the update brings, with "Nu herstarten"
             return
         self.update_state = "checking"
+        self.update_progress = 0
         self.refresh_update_status()
+        reported = [-1]
+
+        def progress(received, total):
+            percent = int(received * 100 / total) if total else 0
+            if percent >= reported[0] + 5:  # at most 20 updates of the button, from the download thread
+                reported[0] = percent
+                self.call_soon(lambda: self.show_update_progress(percent))
 
         def work():
             info = updater.latest()
             if not info or not updater.newer(info["version"], VERSION):
+                data.log_note(f"Update: Zono {VERSION} is de nieuwste" + (f" (GitHub: {info['version']})" if info else ""))
                 return info, False
             if updater.installed_version() != info["version"]:
-                updater.download(info)
+                data.log_note(f"Update: Zono {info['version']} gevonden, wordt gedownload (nu {VERSION})")
+                self.call_soon(lambda: self.show_update_progress(0))
+                updater.download(info, progress)
             return info, True
 
         def done(result):
             info, ready = result
             self.update_info = info
             self.update_state = "ready" if ready else "current"
+            self.update_failures = 0
             self.refresh_update_status()
             if ready:
                 self.show_update_ready()
@@ -2715,11 +2750,38 @@ class Zono:
         def failed(error):
             self.update_state = "failed"
             self.refresh_update_status(error)
-            if not quiet:
+            blocked = isinstance(error, updater.Blocked)
+            data.log_note(f"Update lukte niet: {type(error).__name__}: {error}")
+            self.update_failures = getattr(self, "update_failures", 0) + 1
+            if blocked:
+                # said every time: nothing changes until the user does something (or Zono is signed)
+                self.toast(T("De update werd tegengehouden door je virusscanner (vals alarm). "
+                             "Download Zono opnieuw via zono.be."), "close")
+            elif not quiet:
                 self.toast(T("Zoeken naar updates lukte niet: {}").format(error_text(error)), "close")
-            else:
-                data.log_note(f"Update zoeken lukte niet: {type(error).__name__}: {error}")
-        self.run(work, done, failed)
+        self.run(work, done, failed, executor=self.update_workers)
+
+    def show_update_progress(self, percent):
+        self.update_state = "downloading"
+        self.update_progress = percent
+        self.refresh_update_status()
+
+    def update_every(self):
+        """Look for a new Zono every 4 hours as well: some people leave Zono open for days."""
+        self.root.after(4 * 3600 * 1000, self.update_every)
+        if self.update_state in ("idle", "current", "failed"):
+            self.check_update(quiet=True)
+
+    def offer_waiting_update(self):
+        """An update arrived while you were watching: show it once you stop (never in the middle of a film)."""
+        if not self.update_waiting or self.update_state != "ready":
+            self.update_waiting = False
+            return
+        if self.session or self.sheet_close or self.player_view is not None:
+            self.root.after(20000, self.offer_waiting_update)
+            return
+        self.update_waiting = False
+        self.update_sheet()
 
     # ---------------------------------------------------------------- linking with Zono on a TV (src/sync.py)
     def sync_secret(self):
@@ -2884,7 +2946,7 @@ class Zono:
         def failed(error):
             self.sync_busy = False
             trace(f"koppelen lukte niet: {type(error).__name__}: {error}")
-        self.run(lambda: sync.exchange(secret, local), done, failed)
+        self.run(lambda: sync.exchange(secret, local), done, failed, executor=self.background_workers)
 
     def sync_soon(self, wait=6000):
         if self.sync_job:
@@ -2905,7 +2967,7 @@ class Zono:
         if updater.running_folder() is None and not os.environ.get("ZONO_TEST_UPDATER"):
             return  # a developer running the source
         self.run(lambda: telemetry.ping(VERSION, i18n.CODE), lambda _: None,
-                 lambda error: trace(f"statistiek niet verstuurd: {type(error).__name__}"))
+                 lambda error: trace(f"statistiek niet verstuurd: {type(error).__name__}"), executor=self.background_workers)
 
     def report_problem(self, prefill=""):
         """Send a message and (if the user agrees) the log to support@zono.be, from inside the app."""
@@ -2985,9 +3047,12 @@ class Zono:
              kind="primary", icon="refresh", h=38, px=11.5, width=SIDEBAR_W - 32).pack(anchor="w", padx=S(16),
                                                                                      pady=(S(6), 0))
         if self.session or self.sheet_close or self.player_view is not None:
-            # never in the middle of watching or of another panel: the button in the sidebar waits
+            # never in the middle of watching or of another panel: a short note now, the panel when you stop
             self.toast(T("Zono {} staat klaar · klik op Herstarten wanneer het jou past").format(
                 self.update_info["version"]), "refresh")
+            if not self.update_waiting:
+                self.update_waiting = True
+                self.root.after(20000, self.offer_waiting_update)
         else:
             self.update_sheet()
 
@@ -3044,9 +3109,12 @@ class Zono:
     def after_update(self):
         """First start of a new version: shortcuts to the installed Zono and old versions cleaned up."""
         folder = updater.running_folder()
-        if folder is None or updater.read_state().get("settled") == VERSION:
+        previous = updater.read_state().get("settled", "")
+        if folder is None or previous == VERSION:
             return
-        updated = os.environ.get("ZONO_UPDATED") == "1"
+        # also when Zono was simply opened again after an update in the background (most people never press
+        # "Herstarten"): then the update came without a word, and people thought it never came
+        updated = os.environ.get("ZONO_UPDATED") == "1" or bool(previous and updater.newer(VERSION, previous))
 
         def work():
             first = not updater.INSTALLED.is_file()
@@ -3080,13 +3148,20 @@ class Zono:
         button = getattr(self, "nav", {}).get("updates")
         if button is not None and button.winfo_exists():
             checking = self.update_state in ("checking", "downloading")
-            button.update_pill(text=T("Zoeken…") if checking else T("Updates zoeken"))
+            if self.update_state == "downloading":
+                text = T("Downloaden… {}%").format(self.update_progress)
+            elif self.update_state == "checking":
+                text = T("Zoeken…")
+            else:
+                text = T("Updates zoeken")
+            button.update_pill(text=text)
             button.set_enabled(not checking)
         holder = getattr(self, "update_status", None)
         if holder is None or not holder.winfo_exists():
             return
         state = self.update_state
         text = {"checking": T("Zoeken naar updates…"),
+                "downloading": T("Update downloaden… {}%").format(getattr(self, "update_progress", 0)),
                 "ready": T("Update {} staat klaar").format(self.update_info["version"]) if self.update_info else "",
                 "current": T("Je hebt de nieuwste versie ({})").format(VERSION),
                 "failed": T("Zoeken naar updates lukte niet: {}").format(error_text(error)) if error else ""}.get(state, "")
@@ -5208,7 +5283,7 @@ class Zono:
             def save_failed(error):
                 window.closable = True
                 fail(error)
-            self.run(lambda: data.save_state(new_state), done, save_failed)
+            self.run(lambda: data.save_state(new_state), done, save_failed, executor=self.background_workers)
 
         def submit():
             source = dict(zip(("server", "user", "password"), (v.get().strip() for v in values))) if mode["value"] == 0 else None
@@ -5475,18 +5550,22 @@ class Zono:
             self.search_button.photo = photo
             return
         width = field_width or self.field_width()
-        base = self.backdrop_under(right - width, top, width, size)
-        photo = ImageTk.PhotoImage(ui.render_card(base, size // 2, PANEL, LINE, "search", S(22)))
-        self.search_field.configure(image=photo, width=width, height=size)
-        self.search_field.photo = photo
+        hero_key = key[0], key[-1]
+        # typing only changes the results: the field and an equally big panel keep the picture they have
+        if getattr(self.search_field, "look", None) != (width, right, hero_key):
+            base = self.backdrop_under(right - width, top, width, size)
+            photo = ImageTk.PhotoImage(ui.render_card(base, size // 2, PANEL, LINE, "search", S(22)))
+            self.search_field.configure(image=photo, width=width, height=size)
+            self.search_field.photo, self.search_field.look = photo, (width, right, hero_key)
         panel = self.results_panel
         if panel.winfo_manager():
             panel.update_idletasks()
             w, h = panel.winfo_reqwidth(), panel.winfo_reqheight()
-            base = self.backdrop_under(right - w, S(74), w, h)
-            photo = ImageTk.PhotoImage(ui.render_card(base, S(16), SIDE, LINE))
-            panel.configure(image=photo)
-            panel.photo = photo
+            if getattr(panel, "look", None) != (w, h, right, hero_key):
+                base = self.backdrop_under(right - w, S(74), w, h)
+                photo = ImageTk.PhotoImage(ui.render_card(base, S(16), SIDE, LINE))
+                panel.configure(image=photo)
+                panel.photo, panel.look = photo, (w, h, right, hero_key)
 
     def open_search(self):
         if self.player_view or self.picker is not None:
@@ -7772,8 +7851,11 @@ class Zono:
             if entry:
                 step(lambda entry=entry: self.finish_recording(entry, stopped=True))
         step(self.remote.stop)
-        for executor in (self.workers, self.art_workers, self.guide_workers, self.download_workers, self.info_workers):
-            executor.shutdown(wait=False, cancel_futures=True)
+        for name in ("workers", "art_workers", "guide_workers", "download_workers", "info_workers",
+                     "background_workers", "update_workers"):
+            executor = getattr(self, name, None)
+            if executor is not None:
+                executor.shutdown(wait=False, cancel_futures=True)
 
 
 FREEZE_SECONDS = 45  # the screen thread did not answer this long: write down where every thread was

@@ -1,5 +1,16 @@
 # Wijzigingen
 
+## 2.4.4
+Updates die je ook echt ziet, en sneller bij grote bibliotheken.
+- Na een update toont Zono altijd "Bijgewerkt naar …" met wat er nieuw is, ook als je Zono gewoon opnieuw opende (de meeste mensen klikten nooit op "Herstarten" en zagen dus niets).
+- Komt een update binnen terwijl je kijkt, dan verschijnt het venster zodra je stopt, niet alleen een korte melding.
+- Zono zoekt ook elke 4 uur naar updates, niet alleen bij het opstarten.
+- De knop "Updates zoeken" toont hoe ver de download is.
+- Houdt een virusscanner de update tegen, dan zegt Zono dat nu, in plaats van stil te mislukken.
+- Updates, het ophalen van je bibliotheek, opslaan en synchroniseren hebben eigen werkers: filminfo, afleveringen en ondertitels wachten niet meer achter een download van 90 MB of een lijst van 80 000 titels.
+- Het verversen van je bibliotheek (kort na het opstarten) gebeurt op de achtergrond: het scherm bevriest daarbij niet meer.
+- Zoeken: het kader rond de resultaten wordt tien keer sneller getekend; typen gaat ongeveer twee keer zo vlot.
+
 ## 2.4.3
 Soepeler scrollen.
 - De pagina scrolt nu per pixel. Voorheen sprong hij telkens 24 pixels, waardoor scrollen schokkerig aanvoelde, en bleef de scroll-animatie na elke draai aan het wieltje op de achtergrond doorlopen.

@@ -772,6 +772,10 @@ def render_round_button(base, icon, hover=False):
 def render_card(base, radius, fill, outline=None, icon=None, icon_x=None):
     """A rounded card drawn onto `base`, so its corners blend with the page behind it."""
     w, h = base.size
+    if not icon:
+        out = base.convert("RGBA")
+        out.alpha_composite(card_layer(w, h, round(radius), fill, outline))
+        return out.convert("RGB")
     layer = Image.new("RGBA", (w * SS, h * SS), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
     d.rounded_rectangle((0, 0, w * SS - 1, h * SS - 1), radius * SS, fill=rgba(fill),
@@ -781,6 +785,34 @@ def render_card(base, radius, fill, outline=None, icon=None, icon_x=None):
     out = base.convert("RGBA")
     out.alpha_composite(layer.resize((w, h), LANCZOS))
     return out.convert("RGB")
+
+
+@lru_cache(maxsize=48)
+def card_layer(w, h, radius, fill, outline=None):
+    """A rounded rectangle with smooth corners, transparent around it. Only a small piece is drawn finely (3x)
+    and then stretched: drawing the whole panel finely took ~0.1 s per letter typed in the search box."""
+    r = radius + 2
+    if w < 3 * r or h < 3 * r:
+        layer = Image.new("RGBA", (w * SS, h * SS), (0, 0, 0, 0))
+        ImageDraw.Draw(layer).rounded_rectangle((0, 0, w * SS - 1, h * SS - 1), radius * SS, fill=rgba(fill),
+                                                outline=rgba(outline) if outline else None, width=SS)
+        return layer.resize((w, h), LANCZOS)
+    s = 2 * r + 1
+    fine = Image.new("RGBA", (s * SS, s * SS), (0, 0, 0, 0))
+    ImageDraw.Draw(fine).rounded_rectangle((0, 0, s * SS - 1, s * SS - 1), radius * SS, fill=rgba(fill),
+                                           outline=rgba(outline) if outline else None, width=SS)
+    small = fine.resize((s, s), LANCZOS)
+    layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    inner_w, inner_h = w - 2 * r, h - 2 * r
+    for (x0, y0), (dx, dy) in (((0, 0), (0, 0)), ((r + 1, 0), (w - r, 0)), ((0, r + 1), (0, h - r)),
+                               ((r + 1, r + 1), (w - r, h - r))):
+        layer.paste(small.crop((x0, y0, x0 + r, y0 + r)), (dx, dy))  # the four corners
+    layer.paste(small.crop((r, 0, r + 1, r)).resize((inner_w, r)), (r, 0))  # top edge
+    layer.paste(small.crop((r, r + 1, r + 1, s)).resize((inner_w, r)), (r, h - r))  # bottom edge
+    layer.paste(small.crop((0, r, r, r + 1)).resize((r, inner_h)), (0, r))  # left edge
+    layer.paste(small.crop((r + 1, r, s, r + 1)).resize((r, inner_h)), (w - r, r))  # right edge
+    layer.paste(small.crop((r, r, r + 1, r + 1)).resize((inner_w, inner_h)), (r, r))  # middle
+    return layer
 
 
 def render_field(w, h, icon=None):

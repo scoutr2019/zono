@@ -226,6 +226,34 @@ class Smoke(unittest.TestCase):
         self.pump(0.3)
         self.assert_clean("updates button")
 
+    def test_8b2_update_while_watching_is_offered_afterwards(self):
+        """An update that arrives during a film: a short note, and the panel once the film stops."""
+        z = self.zono
+        _, episodes = fakes.details(None, {"id": "s0", "kind": "series"})
+        z.play(episodes[0], episodes)
+        self.pump(0.5)
+        z.update_info, z.update_state = {"version": "9.9.9", "notes": "- Test"}, "ready"
+        z.show_update_ready()
+        self.assertFalse(z.sheet_close, "never a panel in the middle of watching")
+        self.assertTrue(z.update_waiting)
+        z.stop_playback()
+        self.pump(0.3)
+        z.offer_waiting_update()
+        self.pump(0.3)
+        self.assertTrue(z.sheet_close, "the update panel comes once the film stopped")
+        z.sheet_close()
+        z.update_info, z.update_state, z.update_waiting = None, "idle", False
+        z.refresh_update_status()
+        self.pump(0.3)
+        self.assert_clean("update while watching")
+
+    def test_8b3_download_progress_on_the_button(self):
+        z = self.zono
+        z.show_update_progress(45)
+        self.assertIn("45", z.nav["updates"].opts["text"])
+        z.update_state = "idle"
+        z.refresh_update_status()
+
     def test_8c_sidebar_fits_a_low_window(self):
         """Smallest window Zono allows: Settings, Updates and the profile stay on screen."""
         self.root.minsize(1, 1)
@@ -237,6 +265,32 @@ class Smoke(unittest.TestCase):
             self.assertLessEqual(widget.winfo_rooty() + widget.winfo_height(), bottom, key)
         self.root.geometry("1360x860")
         self.pump(0.4)
+
+    def test_8d_library_refresh_works_off_the_screen_thread(self):
+        """Refreshing a big library 6 s after start froze the screen for seconds: the heavy part runs on a worker."""
+        import threading
+        z, data = self.zono, self.data
+        threads = []
+        original_prepare, original_catalog = z.prepare_library, data.catalog
+
+        def prepare(library):
+            threads.append(threading.current_thread())
+            return original_prepare(library)
+        z.prepare_library = prepare
+        data.catalog = lambda source: fakes.library()
+        try:
+            z.refresh_library(silent=True)
+            end = time.monotonic() + 10
+            while z.refreshing and time.monotonic() < end:
+                self.pump(0.1)
+        finally:
+            del z.prepare_library
+            data.catalog = original_catalog
+        self.assertFalse(z.refreshing)
+        self.assertTrue(threads, "the library should have been prepared")
+        self.assertNotIn(threading.main_thread(), threads)
+        self.assertEqual(len(z.raw_library), len(fakes.library()))
+        self.assert_clean("library refresh")
 
     def test_9_errors_are_caught(self):
         """The check itself works: an error inside a Tk callback is written to the log."""

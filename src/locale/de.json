@@ -632,5 +632,8 @@
  "Nieuwe koppelcode": "Neuer Code",
  "Updates zoeken": "Nach Updates suchen",
  "Top 10 nieuwe films": "Top 10 neue Filme",
- "De best beoordeelde films die je provider onlangs toevoegde": "Die bestbewerteten Filme, die dein Anbieter kürzlich hinzugefügt hat"
+ "De best beoordeelde films die je provider onlangs toevoegde": "Die bestbewerteten Filme, die dein Anbieter kürzlich hinzugefügt hat",
+ "Downloaden… {}%": "Herunterladen… {}%",
+ "Update downloaden… {}%": "Update wird heruntergeladen… {}%",
+ "De update werd tegengehouden door je virusscanner (vals alarm). Download Zono opnieuw via zono.be.": "Dein Virenscanner hat das Update blockiert (Fehlalarm). Lade Zono erneut von zono.be herunter."
 }
