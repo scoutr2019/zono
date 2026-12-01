@@ -98,6 +98,10 @@ LangString StillRunning ${LANG_DUTCH} "Sluit Zono eerst en klik dan op Opnieuw."
 LangString StillRunning ${LANG_FRENCH} "Fermez d'abord Zono, puis cliquez sur Réessayer."
 LangString StillRunning ${LANG_ENGLISH} "Please close Zono first, then click Retry."
 LangString StillRunning ${LANG_GERMAN} "Schließe zuerst Zono und klicke dann auf Wiederholen."
+LangString Blocked ${LANG_DUTCH} "Zono.exe is weggehaald door je virusscanner (vals alarm: Zono is nieuw en nog niet digitaal ondertekend).$\r$\n$\r$\nZet Zono.exe terug uit de quarantaine en voeg deze map toe als uitzondering:$\r$\n$INSTDIR$\r$\n$\r$\nKlik daarna op Opnieuw."
+LangString Blocked ${LANG_FRENCH} "Zono.exe a été retiré par votre antivirus (fausse alerte : Zono est nouveau et pas encore signé numériquement).$\r$\n$\r$\nRestaurez Zono.exe depuis la quarantaine et ajoutez ce dossier aux exceptions :$\r$\n$INSTDIR$\r$\n$\r$\nCliquez ensuite sur Réessayer."
+LangString Blocked ${LANG_ENGLISH} "Zono.exe was removed by your virus scanner (false alarm: Zono is new and not yet digitally signed).$\r$\n$\r$\nRestore Zono.exe from quarantine and add this folder as an exception:$\r$\n$INSTDIR$\r$\n$\r$\nThen click Retry."
+LangString Blocked ${LANG_GERMAN} "Zono.exe wurde von deinem Virenscanner entfernt (Fehlalarm: Zono ist neu und noch nicht digital signiert).$\r$\n$\r$\nHole Zono.exe aus der Quarantäne zurück und füge diesen Ordner als Ausnahme hinzu:$\r$\n$INSTDIR$\r$\n$\r$\nKlicke dann auf Wiederholen."
 LangString CloseFirst ${LANG_DUTCH} "Zono is nog open. Klik op OK: de installatie sluit Zono af en gaat dan verder."
 LangString CloseFirst ${LANG_FRENCH} "Zono est encore ouvert. Cliquez sur OK : l'installation ferme Zono puis continue."
 LangString CloseFirst ${LANG_ENGLISH} "Zono is still open. Click OK: the installer will close Zono and then continue."
@@ -132,9 +136,14 @@ Section "Zono" Main
   SetOutPath "$INSTDIR"
   Call CloseZono
   ; The new Zono goes to a fresh file first (never locked), then takes the place of the old one.
+  write:
   Delete "$INSTDIR\Zono.exe.new"
   File "/oname=Zono.exe.new" "${APP_EXE}"
+  Sleep 1500  ; a virus scanner checks a new file right away: give it a moment before going on
   place:
+  IfFileExists "$INSTDIR\Zono.exe.new" +3
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(Blocked)" /SD IDCANCEL IDRETRY write
+    Abort
   ; A running Zono.exe cannot be overwritten, but it can be renamed: move it aside, Zono removes it later.
   IfFileExists "$INSTDIR\Zono.exe" 0 move
     Delete "$INSTDIR\Zono.old.exe"
@@ -148,6 +157,9 @@ Section "Zono" Main
   ClearErrors
   Rename "$INSTDIR\Zono.exe.new" "$INSTDIR\Zono.exe"
   IfErrors 0 placed
+    IfFileExists "$INSTDIR\Zono.exe.new" +3
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(Blocked)" /SD IDCANCEL IDRETRY write
+      Abort
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(StillRunning)" /SD IDCANCEL IDRETRY retry
     Delete "$INSTDIR\Zono.exe.new"
     Abort
