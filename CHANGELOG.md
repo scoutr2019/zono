@@ -1,5 +1,17 @@
 # Wijzigingen
 
+## 2.4.5
+Sneller bij grote bibliotheken, en zien wat er bij gebruikers misgaat.
+- Opstarten met 80 000 titels: ongeveer 1,6 s in plaats van 3,1 s. Ontdekken, Films en filmpagina's openen twee tot drie keer sneller.
+- Posters worden met hoogstens twee tegelijk bewerkt en wachten even terwijl het scherm opbouwt of scrolt; downloaden gaat gewoon parallel.
+- Zoeken: geen haperingen meer bij sommige letters.
+- Anonieme gezondheid bij de dagelijkse statistiek (uit te zetten): crashes, vastlopers, haperingen per scherm, opstarttijd, soort fouten en of updates lukken. Nooit titels, zenders of wat je kijkt. Zie zono.be/privacy.html.
+
+## Zono TV 2.4.5 (LG en Android TV)
+- Zoeken toont Films, Series en Live TV in aparte rijen, beste treffers eerst.
+- De Android-app van zono.be/apk kijkt zelf naar nieuwe versies en biedt ze aan (de Play Store-versie wordt door Play bijgewerkt).
+- Afsluitvenster bij Terug op Ontdekken; anonieme gezondheid bij de statistiek.
+
 ## 2.4.4
 Updates die je ook echt ziet, en sneller bij grote bibliotheken.
 - Na een update toont Zono altijd "Bijgewerkt naar …" met wat er nieuw is, ook als je Zono gewoon opnieuw opende (de meeste mensen klikten nooit op "Herstarten" en zagen dus niets).
