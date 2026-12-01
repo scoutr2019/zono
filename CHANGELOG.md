@@ -2,6 +2,7 @@
 
 ## 2.4.1
 - Nieuwe knop "Updates zoeken" in de zijbalk, onder Instellingen: kijkt meteen of er een nieuwe Zono is. Staat er al een update klaar, dan opent de knop meteen het venster met "Nu herstarten".
+- De installatie sluit een geopende Zono zelf netjes af en schrijft Zono.exe eerst naar een nieuw bestand: geen "Fout bij het schrijven naar bestand" meer.
 - Versienummer hoger dan de proefversie 2.4.0, zodat ook pc's met 2.4.0 deze update automatisch krijgen.
 
 ## 2.3.9
