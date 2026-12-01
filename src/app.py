@@ -20,6 +20,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from PIL import Image, ImageOps, ImageTk
 import catalogue as data
+import health
 import shutil
 import socket
 import subprocess
@@ -50,6 +51,7 @@ VERSION = "2.4.4"
 TABS = {"home": T("Ontdekken"), "live": T("Live TV"), "guide": T("TV-gids"), "movie": T("Films"), "series": T("Series"),
         "favorites": T("Favorieten"), "downloads": T("Downloads"), "settings": T("Instellingen")}
 SAFE_MODE = False
+STARTED = perf_counter()
 _TRACE_START = monotonic()
 
 
@@ -419,6 +421,8 @@ class Zono:
         root.bind("<Unmap>", self.root_state_changed, add="+")
         root.bind("<Map>", self.root_state_changed, add="+")
         root.after(50, self.poll)
+        root.after(2000, self.watch_stalls)
+        root.after(300000, self.save_health)
         root.after(5000, self.recording_tick)
         self.update_info, self.update_state = None, "idle"
         self.update_waiting, self.update_progress = False, 0
@@ -870,6 +874,7 @@ class Zono:
         entry.focus_set()
 
     def report_error(self, kind, value, trace):
+        health.error(kind, trace)
         text = "".join(traceback.format_exception(kind, value, trace))
         data.log_error(f"{datetime.now():%Y-%m-%d %H:%M:%S}  Zono {VERSION}\n{text}")
         try:
@@ -987,6 +992,7 @@ class Zono:
             return
         self.refreshing = True
         source = self.source
+        began = monotonic()
         if not silent:
             self.toast(T("Bibliotheek vernieuwen…"), "wifi")
 
@@ -1003,6 +1009,7 @@ class Zono:
                          "favorites": self.favorites, "progress": self.progress}
 
             def saved(prepared):
+                health.timing("refresh_ms", (monotonic() - began) * 1000)
                 self.refreshing = False
                 self.state = new_state
                 self.set_library(entries, prepared)
@@ -1343,6 +1350,20 @@ class Zono:
         widget.after(2600, lambda: widget.winfo_exists() and widget.destroy())
 
     # ------------------------------------------------------------ jobs
+
+    def watch_stalls(self, expected=None):
+        """Count moments the screen did not respond for over a second, and on which page (for the statistics)."""
+        now = monotonic()
+        if expected is not None:
+            late = (now - expected) * 1000
+            if health.STALL_MS <= late < 60000:  # longer: the PC slept, that is not Zono
+                page = "player" if self.player_view is not None else "detail" if self.detail_item else self.tab
+                health.stall(late, page)
+        self.root.after(250, lambda: self.watch_stalls(monotonic() + 0.25))
+
+    def save_health(self):
+        self.root.after(300000, self.save_health)
+        self.run(health.save, lambda _: None, lambda _: None, executor=self.background_workers)
 
     def call_soon(self, action):
         """Run action on the screen thread. Safe to call from any thread (Tk itself is not)."""
@@ -2741,6 +2762,8 @@ class Zono:
             self.update_info = info
             self.update_state = "ready" if ready else "current"
             self.update_failures = 0
+            if ready:
+                health.note("update", "ok")
             self.refresh_update_status()
             if ready:
                 self.show_update_ready()
@@ -2751,6 +2774,7 @@ class Zono:
             self.update_state = "failed"
             self.refresh_update_status(error)
             blocked = isinstance(error, updater.Blocked)
+            health.note("update", "blocked" if blocked else f"failed {type(error).__name__}")
             data.log_note(f"Update lukte niet: {type(error).__name__}: {error}")
             self.update_failures = getattr(self, "update_failures", 0) + 1
             if blocked:
@@ -2966,7 +2990,9 @@ class Zono:
         """Anonymous daily statistics (off in Instellingen › Opslag en hulp). Never bothers the user."""
         if updater.running_folder() is None and not os.environ.get("ZONO_TEST_UPDATER"):
             return  # a developer running the source
-        self.run(lambda: telemetry.ping(VERSION, i18n.CODE), lambda _: None,
+        report = health.report(len(getattr(self, "raw_library", []) or []))
+        self.run(lambda: telemetry.ping(VERSION, i18n.CODE, health=report),
+                 lambda sent: sent and health.sent(),
                  lambda error: trace(f"statistiek niet verstuurd: {type(error).__name__}"), executor=self.background_workers)
 
     def report_problem(self, prefill=""):
@@ -5152,8 +5178,9 @@ class Zono:
         texts = tk.Frame(share, bg=PANEL)
         texts.pack(side="left", padx=S(14))
         label(texts, T("Anonieme gebruiksstatistieken delen"), 10, TEXT, PANEL, True).pack(anchor="w")
-        label(texts, T("Eén keer per dag: een willekeurig nummer, de versie, de taal en de Windows-versie. Nooit wat je "
-                       "kijkt, je provider of je naam. Zo weten we hoeveel mensen Zono gebruiken."),
+        label(texts, T("Eén keer per dag: een willekeurig nummer, de versie, de taal, de Windows-versie en hoe Zono het "
+                       "doet (crashes, haperingen, opstarttijd, soort fouten). Nooit wat je kijkt, je provider of je "
+                       "naam. Zo weten we hoeveel mensen Zono gebruiken en wat we moeten verbeteren."),
               9, MUTED, PANEL, wraplength=S(600), justify="left").pack(anchor="w")
         privacy = label(texts, T("Privacyverklaring op zono.be"), 9, ACCENT_SOFT, PANEL, cursor="hand2")
         privacy.pack(anchor="w", pady=(S(4), 0))
@@ -7786,6 +7813,7 @@ class Zono:
 
     def session_ending(self):
         """Windows is shutting down or logging off: keep what matters and do not count it as a crash next time."""
+        health.save()
         try:
             if self.session and not self.session["live"]:
                 self.remember_progress()
@@ -7851,6 +7879,7 @@ class Zono:
             if entry:
                 step(lambda entry=entry: self.finish_recording(entry, stopped=True))
         step(self.remote.stop)
+        step(health.save)
         for name in ("workers", "art_workers", "guide_workers", "download_workers", "info_workers",
                      "background_workers", "update_workers"):
             executor = getattr(self, name, None)
@@ -7917,6 +7946,8 @@ def start_crash_watch(root):
     try:
         previous = path.read_text(encoding="utf-8", errors="replace").strip() if path.exists() else ""
         if previous:
+            # faulthandler writes "Timeout" for a screen that froze, "Fatal Python error" for a hard crash
+            health.count("freezes" if "Timeout (" in previous else "crashes")
             data.log_error(f"{datetime.now():%Y-%m-%d %H:%M:%S}  Vorige keer vastgelopen of gecrasht "
                            f"(Zono {VERSION}):\n{previous[-12000:]}")
         _CRASH_FILE = path.open("w", encoding="utf-8")
@@ -7949,6 +7980,7 @@ def stop_crash_watch():
 def log_uncaught(kind, value, trace_back, where="Zono"):
     if issubclass(kind, (KeyboardInterrupt, SystemExit)):
         return
+    health.error(kind, trace_back)
     text = "".join(traceback.format_exception(kind, value, trace_back))
     data.log_error(f"{datetime.now():%Y-%m-%d %H:%M:%S}  Zono {VERSION} ({where})\n{text}")
 
@@ -8151,7 +8183,8 @@ def splash(root):
 
 
 def main():
-    global LAUNCHER
+    global LAUNCHER, STARTED
+    STARTED = perf_counter()
     LAUNCHER = launcher_path()  # right away: the launcher may close soon after starting Zono
     # An old Zono.exe (a shortcut or download from before) while a newer one is installed: start that one instead.
     if updater.running_folder() is not None and os.environ.get("ZONO_UPDATED") != "1" \
@@ -8172,6 +8205,9 @@ def main():
     flag = data.ROOT / "running.flag"
     global SAFE_MODE
     SAFE_MODE = flag.exists()  # the last start never reached a normal close: freeze, crash or power cut
+    health.count("starts")
+    if SAFE_MODE:
+        health.count("unclean")
     try:
         data.ROOT.mkdir(parents=True, exist_ok=True)
         flag.write_text(datetime.now().isoformat(), encoding="utf-8")
@@ -8192,6 +8228,8 @@ def main():
     cover = splash(root)
     trace("startscherm getoond")
     Zono(root, data.load_profiles())
+    # the first moment the screen is idle again: Zono can be used
+    root.after_idle(lambda: health.timing("start_ms", (perf_counter() - STARTED) * 1000))
     cover.lift()
     root.after(250, cover.destroy)
     root.mainloop()

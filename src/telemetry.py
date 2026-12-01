@@ -1,7 +1,7 @@
 """Talking to zono.be: anonymous daily usage statistics (can be switched off) and "Probleem melden".
 
 What the statistics send, once a day: a random number made on this PC (not linked to a person or account), the
-Zono version, the app language and the Windows version. Never: the provider, what is watched, channels, passwords
+Zono version, the app language, the Windows version and how Zono is doing (counts and times, see health.py). Never: the provider, what is watched, channels, passwords
 or the computer's name. See https://zono.be/privacy.html.
 """
 import json
@@ -74,15 +74,19 @@ def _post(path, body, opener=urlopen, timeout=15):
         return json.loads(response.read(65536).decode("utf-8") or "{}")
 
 
-def ping(version, language, opener=urlopen, now=None):
-    """Once a day, when sharing is on. Returns True when a ping was sent."""
+def ping(version, language, opener=urlopen, now=None, health=None):
+    """Once a day, when sharing is on. Returns True when a ping was sent.
+
+    `health`: plain counts and times of how Zono is doing (see health.py), nothing personal."""
     if not sharing():
         return False
     day = time.strftime("%Y-%m-%d", time.gmtime(now))
     if settings().get("pinged") == day:
         return False
-    _post("ping.php", {"id": install_id(), "version": version, "language": language, "windows": windows_version()},
-          opener=opener)
+    body = {"id": install_id(), "version": version, "language": language, "windows": windows_version()}
+    if health:
+        body["health"] = health
+    _post("ping.php", body, opener=opener)
     save(pinged=day)
     return True
 

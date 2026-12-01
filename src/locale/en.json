@@ -596,7 +596,6 @@
  "Sluiten": "Close",
  "Gaat er iets mis? Met ‘Probleem melden’ stuur je ons je bericht en het logboek, zodat we het kunnen oplossen.": "Something wrong? ‘Report a problem’ sends us your message and the log so we can fix it.",
  "Anonieme gebruiksstatistieken delen": "Share anonymous usage statistics",
- "Eén keer per dag: een willekeurig nummer, de versie, de taal en de Windows-versie. Nooit wat je kijkt, je provider of je naam. Zo weten we hoeveel mensen Zono gebruiken.": "Once a day: a random number, the version, the language and the Windows version. Never what you watch, your provider or your name. This tells us how many people use Zono.",
  "TV-gids: XMLTV-link (optioneel, staat soms al in de afspeellijst)": "TV guide: XMLTV link (optional, sometimes already in the playlist)",
  "Schrijf een bericht of stuur het logboek mee.": "Write a message or include the log.",
  "Dit e-mailadres klopt niet.": "This email address isn't valid.",
@@ -635,5 +634,6 @@
  "De best beoordeelde films die je provider onlangs toevoegde": "The best-rated films your provider added recently",
  "Downloaden… {}%": "Downloading… {}%",
  "Update downloaden… {}%": "Downloading update… {}%",
- "De update werd tegengehouden door je virusscanner (vals alarm). Download Zono opnieuw via zono.be.": "Your virus scanner blocked the update (false alarm). Download Zono again from zono.be."
+ "De update werd tegengehouden door je virusscanner (vals alarm). Download Zono opnieuw via zono.be.": "Your virus scanner blocked the update (false alarm). Download Zono again from zono.be.",
+ "Eén keer per dag: een willekeurig nummer, de versie, de taal, de Windows-versie en hoe Zono het doet (crashes, haperingen, opstarttijd, soort fouten). Nooit wat je kijkt, je provider of je naam. Zo weten we hoeveel mensen Zono gebruiken en wat we moeten verbeteren.": "Once a day: a random number, the version, the language, the Windows version and how Zono is doing (crashes, hangs, start time, kinds of errors). Never what you watch, your provider or your name. This tells us how many people use Zono and what to improve."
 }

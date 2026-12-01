@@ -596,7 +596,6 @@
  "Sluiten": "Schließen",
  "Gaat er iets mis? Met ‘Probleem melden’ stuur je ons je bericht en het logboek, zodat we het kunnen oplossen.": "Läuft etwas schief? Mit „Problem melden“ schickst du uns deine Nachricht und das Protokoll, damit wir es beheben können.",
  "Anonieme gebruiksstatistieken delen": "Anonyme Nutzungsstatistik teilen",
- "Eén keer per dag: een willekeurig nummer, de versie, de taal en de Windows-versie. Nooit wat je kijkt, je provider of je naam. Zo weten we hoeveel mensen Zono gebruiken.": "Einmal am Tag: eine Zufallszahl, die Version, die Sprache und die Windows-Version. Nie, was du schaust, deinen Anbieter oder deinen Namen. So wissen wir, wie viele Menschen Zono nutzen.",
  "TV-gids: XMLTV-link (optioneel, staat soms al in de afspeellijst)": "TV-Programm: XMLTV-Link (optional, steht manchmal schon in der Playlist)",
  "Schrijf een bericht of stuur het logboek mee.": "Schreib eine Nachricht oder sende das Protokoll mit.",
  "Dit e-mailadres klopt niet.": "Diese E-Mail-Adresse stimmt nicht.",
@@ -635,5 +634,6 @@
  "De best beoordeelde films die je provider onlangs toevoegde": "Die bestbewerteten Filme, die dein Anbieter kürzlich hinzugefügt hat",
  "Downloaden… {}%": "Herunterladen… {}%",
  "Update downloaden… {}%": "Update wird heruntergeladen… {}%",
- "De update werd tegengehouden door je virusscanner (vals alarm). Download Zono opnieuw via zono.be.": "Dein Virenscanner hat das Update blockiert (Fehlalarm). Lade Zono erneut von zono.be herunter."
+ "De update werd tegengehouden door je virusscanner (vals alarm). Download Zono opnieuw via zono.be.": "Dein Virenscanner hat das Update blockiert (Fehlalarm). Lade Zono erneut von zono.be herunter.",
+ "Eén keer per dag: een willekeurig nummer, de versie, de taal, de Windows-versie en hoe Zono het doet (crashes, haperingen, opstarttijd, soort fouten). Nooit wat je kijkt, je provider of je naam. Zo weten we hoeveel mensen Zono gebruiken en wat we moeten verbeteren.": "Einmal am Tag: eine Zufallszahl, die Version, die Sprache, die Windows-Version und wie es Zono geht (Abstürze, Hänger, Startzeit, Fehlerarten). Nie, was du schaust, deinen Anbieter oder deinen Namen. So wissen wir, wie viele Menschen Zono nutzen und was wir verbessern müssen."
 }

@@ -20,6 +20,11 @@ function db(): PDO {
                 version TEXT, language TEXT, windows TEXT)');
     $pdo->exec('CREATE TABLE IF NOT EXISTS activity (day TEXT, id TEXT, version TEXT, PRIMARY KEY (day, id))');
     $pdo->exec('CREATE TABLE IF NOT EXISTS limits (key TEXT, at INTEGER)');
+    // how Zono is doing, one row per install per day: counts and times only (see the app's health.py)
+    $pdo->exec('CREATE TABLE IF NOT EXISTS health (day TEXT, id TEXT, version TEXT, starts INTEGER, unclean INTEGER,
+                crashes INTEGER, freezes INTEGER, stalls INTEGER, worst_stall_ms INTEGER, errors INTEGER, start_ms INTEGER,
+                refresh_ms INTEGER, library TEXT, stall_pages TEXT, error_kinds TEXT, update_state TEXT,
+                PRIMARY KEY (day, id))');
     $pdo->exec('CREATE TABLE IF NOT EXISTS reports (id INTEGER PRIMARY KEY, at TEXT, version TEXT, language TEXT,
                 windows TEXT, message TEXT, contact TEXT, log TEXT)');
     return $pdo;

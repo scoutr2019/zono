@@ -32,7 +32,7 @@ main{padding:28px clamp(16px,5vw,60px);display:grid;gap:22px;max-width:1200px}
 .card b{display:block;font-size:30px;line-height:1.1}.card span{color:var(--muted);font-size:13px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
 table{width:100%;border-collapse:collapse}td,th{padding:7px 4px;border-bottom:1px solid var(--line);text-align:left;font-size:14px}
-th{color:var(--muted);font-weight:600}td.n{text-align:right;font-variant-numeric:tabular-nums}
+th{color:var(--muted);font-weight:600}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 .bar{height:8px;border-radius:4px;background:var(--violet);opacity:.75}
 form{max-width:340px;margin:12vh auto;background:#fff;border:1px solid var(--line);border-radius:22px;padding:28px}
 input{width:100%;padding:11px 13px;border:1px solid var(--line);border-radius:12px;font:inherit;margin:12px 0}
@@ -66,6 +66,33 @@ if (!is_file($cache) || filemtime($cache) < time() - 3600) {
 $releases = is_file($cache) ? (json_decode(file_get_contents($cache), true) ?: []) : [];
 $downloads = 0; foreach ($releases as $r) foreach (($r['assets'] ?? []) as $a) $downloads += (int)($a['download_count'] ?? 0);
 $reports = $pdo->query('SELECT * FROM reports ORDER BY id DESC LIMIT 20')->fetchAll(PDO::FETCH_ASSOC);
+// how Zono is doing (last 7 days): only counts and times that installs send with their daily statistics
+$week = gmdate('Y-m-d', time() - 7 * 86400);
+$rows = $pdo->prepare('SELECT * FROM health WHERE day > ?'); $rows->execute([$week]); $rows = $rows->fetchAll(PDO::FETCH_ASSOC);
+$median = function (array $values) { $values = array_values(array_filter($values, function ($v) { return $v > 0; }));
+    sort($values); return $values ? $values[intdiv(count($values), 2)] : 0; };
+$sum = function (array $rows, string $key) { return array_sum(array_map('intval', array_column($rows, $key))); };
+$merge = function (array $rows, string $key) { $total = [];
+    foreach ($rows as $r) foreach ((json_decode((string)$r[$key], true) ?: []) as $k => $n) $total[$k] = ($total[$k] ?? 0) + (int)$n;
+    arsort($total); return array_slice($total, 0, 12, true); };
+$per = function (string $column) use ($rows, $sum, $median) { $groups = [];
+    foreach ($rows as $r) $groups[$r[$column] !== '' ? $r[$column] : '?'][] = $r;
+    $out = [];
+    foreach ($groups as $name => $g) {
+        $starts = max(1, $sum($g, 'starts'));
+        $out[$name] = ['installs' => count(array_unique(array_column($g, 'id'))), 'starts' => $sum($g, 'starts'),
+            'problems' => round(($sum($g, 'crashes') + $sum($g, 'freezes') + $sum($g, 'unclean')) * 100 / $starts, 1),
+            'stalls' => round($sum($g, 'stalls') * 100 / $starts), 'errors' => round($sum($g, 'errors') * 100 / $starts),
+            'start' => $median(array_column($g, 'start_ms')), 'refresh' => $median(array_column($g, 'refresh_ms')),
+            'worst' => max(array_map('intval', array_column($g, 'worst_stall_ms')) ?: [0])];
+    }
+    uksort($out, function ($a, $b) { return version_compare((string)$b, (string)$a); });
+    return $out; };
+$all_starts = max(1, $sum($rows, 'starts'));
+$updates = [];
+foreach ($rows as $r) if ($r['update_state'] !== '') $updates[$r['update_state']] = ($updates[$r['update_state']] ?? 0) + 1;
+arsort($updates);
+$seconds = function ($ms) { return $ms ? number_format($ms / 1000, 1, ',', '') . ' s' : '-'; };
 ?>
 <header><h1>Zono statistieken</h1><a href="?logout">Uitloggen</a></header>
 <main>
@@ -77,6 +104,35 @@ $reports = $pdo->query('SELECT * FROM reports ORDER BY id DESC LIMIT 20')->fetch
   <div class="card"><b><?= $downloads ?></b><span>Downloads (GitHub)</span></div>
   <div class="card"><b><?= $count('SELECT COUNT(*) FROM reports') ?></b><span>Probleemmeldingen (90 d.)</span></div>
 </div>
+<h2 style="margin:8px 0 -6px">Gezondheid <span style="font-size:14px;color:var(--muted);font-weight:400">(laatste 7 dagen, <?= count(array_unique(array_column($rows, 'id'))) ?> installaties)</span></h2>
+<?php if (!$rows): ?><div class="card">Nog geen gegevens: installaties vanaf Zono 2.4.5 sturen dit mee met de dagelijkse statistiek.</div><?php else: ?>
+<div class="cards">
+  <div class="card"><b><?= round(100 - ($sum($rows, 'crashes') + $sum($rows, 'freezes') + $sum($rows, 'unclean')) * 100 / $all_starts, 1) ?>%</b><span>Starts zonder crash of vastloper</span></div>
+  <div class="card"><b><?= round($sum($rows, 'stalls') * 100 / $all_starts) ?></b><span>Haperingen (&gt;1 s) per 100 starts</span></div>
+  <div class="card"><b><?= $seconds($median(array_column($rows, 'start_ms'))) ?></b><span>Opstarten (middelste)</span></div>
+  <div class="card"><b><?= $seconds($median(array_column($rows, 'refresh_ms'))) ?></b><span>Bibliotheek verversen</span></div>
+  <div class="card"><b><?= round($sum($rows, 'errors') * 100 / $all_starts) ?></b><span>Fouten per 100 starts</span></div>
+</div>
+<?php foreach (['version' => 'Per versie', 'library' => 'Per grootte van de bibliotheek'] as $column => $title): ?>
+<div class="card"><h3 style="margin-top:0"><?= $title ?></h3><table>
+<tr><th></th><th class="n">Installaties</th><th class="n">Starts</th><th class="n">Crash/vast %</th><th class="n">Haperingen /100</th><th class="n">Fouten /100</th><th class="n">Opstarten</th><th class="n">Verversen</th><th class="n">Langste hapering</th></tr>
+<?php foreach ($per($column) as $name => $v): ?><tr><td><?= h($name) ?></td><td class="n"><?= $v['installs'] ?></td><td class="n"><?= $v['starts'] ?></td>
+<td class="n"><?= $v['problems'] ?></td><td class="n"><?= $v['stalls'] ?></td><td class="n"><?= $v['errors'] ?></td><td class="n"><?= $seconds($v['start']) ?></td>
+<td class="n"><?= $seconds($v['refresh']) ?></td><td class="n"><?= $seconds($v['worst']) ?></td></tr><?php endforeach; ?>
+</table></div>
+<?php endforeach; ?>
+<div class="grid">
+  <div class="card"><h3 style="margin-top:0">Meest voorkomende fouten</h3><table>
+  <?php foreach ($merge($rows, 'error_kinds') as $kind => $n): ?><tr><td><code><?= h($kind) ?></code></td><td class="n"><?= $n ?></td></tr><?php endforeach; ?>
+  <?php if (!$merge($rows, 'error_kinds')): ?><tr><td>Geen fouten.</td></tr><?php endif; ?></table></div>
+  <div class="card"><h3 style="margin-top:0">Haperingen per scherm</h3><table>
+  <?php foreach ($merge($rows, 'stall_pages') as $page => $n): ?><tr><td><?= h($page) ?></td><td class="n"><?= $n ?></td></tr><?php endforeach; ?>
+  <?php if (!$merge($rows, 'stall_pages')): ?><tr><td>Geen haperingen.</td></tr><?php endif; ?></table></div>
+  <div class="card"><h3 style="margin-top:0">Updates</h3><table>
+  <?php foreach ($updates as $state => $n): ?><tr><td><?= h(['ok' => 'Gelukt', 'blocked' => 'Tegengehouden (virusscanner)'][$state] ?? $state) ?></td><td class="n"><?= $n ?></td></tr><?php endforeach; ?>
+  <?php if (!$updates): ?><tr><td>Geen updates deze week.</td></tr><?php endif; ?></table></div>
+</div>
+<?php endif; ?>
 <div class="card"><h3 style="margin-top:0">Actieve installaties per dag (30 dagen)</h3>
 <table><?php foreach ($days as $d): ?><tr><td style="width:110px"><?= h($d['day']) ?></td>
 <td><div class="bar" style="width:<?= round($d['n'] / $peak * 100) ?>%"></div></td><td class="n" style="width:60px"><?= (int)$d['n'] ?></td></tr><?php endforeach; ?></table></div>
