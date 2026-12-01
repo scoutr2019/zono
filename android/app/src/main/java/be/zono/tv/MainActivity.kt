@@ -191,6 +191,12 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface fun seek(ms: Long) = main.post { player.seekTo(ms) }
         @JavascriptInterface fun stop() = main.post { player.stop(); player.clearMediaItems() }
         @JavascriptInterface fun exit() = main.post { finish() }
+        /** Only the zono.be edition updates itself; the Play Store edition gets its updates from Play. */
+        @JavascriptInterface fun canUpdate(): Boolean = SelfUpdate.AVAILABLE
+        @JavascriptInterface fun installUpdate(url: String, size: Double) =
+            SelfUpdate.start(this@MainActivity, url, size.toLong()) { state, percent ->
+                main.post { web.evaluateJavascript("window.ZonoUpdateEvent && ZonoUpdateEvent('$state', $percent)", null) }
+            }
         /** Where the picture goes: 0 hidden, 1 small picture at x, y, w, h (page pixels of 1920 wide), 2 full screen. */
         @JavascriptInterface fun rect(newMode: Int, x: Double, y: Double, w: Double, h: Double) = main.post {
             mode = newMode

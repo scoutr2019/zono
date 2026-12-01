@@ -333,7 +333,12 @@ function check(ok, what) { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok
   // ---- search: titles and the TV guide (the guide is read and searched in the background)
   await focusKey("menu-search"); await key("Enter"); await sleep(200);
   await page.fill('[data-key="search"]', "oppen"); await sleep(1200);
-  check((await page.$$(".grid .card")).length > 5, "search finds the films");
+  check((await page.$$(".shelf .card")).length > 5, "search finds the films");
+  // a word in channels, films and series alike: each gets its own row (channels used to crowd out the rest)
+  await page.fill('[data-key="search"]', "1"); await sleep(1500);
+  const rows = await page.$$eval(".shelf h2", (hs) => hs.map((h) => h.textContent));
+  check(rows.length === 3 && /Films/.test(rows[0]) && /Series/.test(rows[1]) && /Live/.test(rows[2]), "search shows films, series and channels in their own rows: " + rows.join(" | "));
+  await shot("search-rows");
   await page.fill('[data-key="search"]', "avondjournaal"); await sleep(2000);
   const tvHits = await page.textContent(".search-tv");
   check(tvHits.includes("Avondjournaal") && tvHits.includes("VRT 1 4K 1") && !tvHits.includes("elders"), "search finds programmes in the TV guide");
@@ -349,7 +354,9 @@ function check(ok, what) { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok
     "the report has a technical overview (version, library size, memory, load time)");
   check((await page.textContent("#toast")).includes("#42"), "the report number is shown");
   await page.evaluate(() => Zono.ping()); await sleep(400);
-  check(received.ping.length === 1 && /^[0-9a-f]{32}$/.test(received.ping[0].id) && received.ping[0].version === "2.3.8", "anonymous daily ping");
+  check(received.ping.length === 1 && /^[0-9a-f]{32}$/.test(received.ping[0].id) && received.ping[0].version === "2.4.5", "anonymous daily ping");
+  const healthSent = received.ping[0].health || {};
+  check(healthSent.starts >= 1 && healthSent.library === "<1k" && typeof healthSent.error_kinds === "object", "the ping carries how Zono is doing (counts only)");
 
   // ---- restart: first profile again, film progress kept
   await page.evaluate(() => localStorage.setItem("zono.profile", JSON.stringify("main")));

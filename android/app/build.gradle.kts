@@ -17,10 +17,17 @@ android {
         applicationId = "be.zono.tv"
         minSdk = 24
         targetSdk = 36
-        versionCode = 15
-        versionName = "2.3.8"
+        versionCode = 16
+        versionName = "2.4.5"
     }
     sourceSets["main"].assets.srcDir(webAssets)
+    // Two editions of the same app: "play" for the Google Play Store (Play updates it; apps from Play may not update
+    // themselves), "site" for the APK on zono.be/apk (no store: it looks for new versions itself and offers them).
+    flavorDimensions += "store"
+    productFlavors {
+        create("play") { dimension = "store"; buildConfigField("boolean", "SELF_UPDATE", "false") }
+        create("site") { dimension = "store"; buildConfigField("boolean", "SELF_UPDATE", "true") }
+    }
     signingConfigs {
         create("release") {
             // The key that signs every Zono TV version. Keep zono-tv.jks safe: updates need the same key.

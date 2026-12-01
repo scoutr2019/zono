@@ -12,8 +12,11 @@ OUT=$(mktemp -d)
 
 rm -rf webos/dist && (cd webos && ares-package . -o dist >/dev/null)
 cp webos/dist/*_"$VERSION"_all.ipk "$OUT/Zono-TV.ipk"
-(cd android && ./gradlew --no-daemon -q assembleRelease)
-cp android/app/build/outputs/apk/release/app-release.apk "$OUT/Zono-TV.apk"
+# two editions: the APK on zono.be updates itself ("site"); the Play Store bundle leaves updates to Play ("play")
+(cd android && ./gradlew --no-daemon -q assembleSiteRelease bundlePlayRelease)
+cp android/app/build/outputs/apk/site/release/app-site-release.apk "$OUT/Zono-TV.apk"
+PLAY_BUNDLE="$OUT/Zono-TV-$VERSION-play.aab"
+cp android/app/build/outputs/bundle/playRelease/app-play-release.aab "$PLAY_BUNDLE"
 
 mkdir -p tv
 cp "$OUT/Zono-TV.ipk" "$OUT/Zono-TV.apk" tv/
@@ -22,3 +25,4 @@ git add tv
 git commit -qm "Zono TV $VERSION: $NOTES" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 git push -q
 echo "Zono TV $VERSION is online (zono.be/apps, zono.be/apk, zono.be/lg)."
+echo "For the Play Store (upload in Play Console > Release): $PLAY_BUNDLE"

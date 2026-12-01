@@ -2,7 +2,7 @@
 // Written for the browser inside webOS 4 and newer (no async/await, no optional chaining).
 (function () {
   "use strict";
-  var VERSION = "2.3.8";
+  var VERSION = "2.4.5";
   var KEY = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, OK: 13, BACK: 461, BACKSPACE: 8, ESC: 27, CH_UP: 33, CH_DOWN: 34,
     PLAY: 415, PAUSE: 19, PLAY_PAUSE: 10252, STOP: 413, FF: 417, RW: 412 };
   var API = window.ZONO_API || "https://zono.be/api";
@@ -17,13 +17,30 @@
     LOG.push(line.slice(0, 500));
     if (LOG.length > 200) LOG.shift();
   }
-  window.addEventListener("error", function (e) { log("error: " + e.message + " @" + (e.filename || "").split("/").pop() + ":" + e.lineno); });
+  // How Zono is doing, sent with the anonymous daily statistics (counts only; see zono.be/privacy.html):
+  // starts, errors by kind and place in the code (never the message), moments the screen hung > 1 s and where.
+  var HEALTH_KEY = "zono.health";
+  function healthState() { try { return JSON.parse(localStorage.getItem(HEALTH_KEY)) || {}; } catch (e) { return {}; } }
+  function health(change) { var h = healthState(); change(h); try { localStorage.setItem(HEALTH_KEY, JSON.stringify(h)); } catch (e) { /* full */ } }
+  function countIn(h, table, key) { h[table] = h[table] || {}; if (h[table][key] || Object.keys(h[table]).length < 12) h[table][key] = (h[table][key] || 0) + 1; }
+  window.addEventListener("error", function (e) {
+    log("error: " + e.message + " @" + (e.filename || "").split("/").pop() + ":" + e.lineno);
+    var kind = ((e.error && e.error.name) || "Error") + " " + (e.filename || "?").split("/").pop() + ":" + (e.lineno || 0);
+    health(function (h) { h.errors = (h.errors || 0) + 1; countIn(h, "error_kinds", kind.slice(0, 80)); });
+  });
   window.addEventListener("unhandledrejection", function (e) { log("promise: " + (e.reason && (e.reason.message || e.reason.code) || e.reason)); });
   var STARTED = Date.now();
+  health(function (h) { h.starts = (h.starts || 0) + 1; });
   // moments the screen was stuck (> 150 ms), with the page: this is what makes a TV feel slow
   try {
     new PerformanceObserver(function (list) {
-      list.getEntries().forEach(function (e) { if (e.duration > 150) log("stuck " + Math.round(e.duration) + " ms on " + where()); });
+      list.getEntries().forEach(function (e) {
+        if (e.duration > 150) log("stuck " + Math.round(e.duration) + " ms on " + where());
+        if (e.duration >= 1000) health(function (h) {
+          h.stalls = (h.stalls || 0) + 1; h.worst_stall_ms = Math.max(h.worst_stall_ms || 0, Math.round(e.duration));
+          countIn(h, "stall_pages", where().split(" (")[0]);
+        });
+      });
     }).observe({ entryTypes: ["longtask"] });
   } catch (e) { /* older TVs */ }
   function where() {
@@ -206,6 +223,7 @@
   loadProfileData();
 
   /** What this profile may see: no hidden groups; in a kids profile no adult groups or titles. */
+  var startTimed = false;
   function buildShelves() {
     urlKeys = null;
     var kids = !!currentProfile().kids, hidden = {};
@@ -217,6 +235,11 @@
       return !(kids && (i.adult || (i.q === undefined && (Guide.adult(i.group) || Guide.adult(i.title)))));
     });
     S.shelves = Catalog.shelves(visible, S.uhd, S.countries);
+    if (!startTimed && S.items.length) { // the first time the library is on screen: how long starting took
+      startTimed = true;
+      var took = Date.now() - STARTED;
+      health(function (h) { h.start_ms = (h.start_ms || []).concat([took]).slice(-7); });
+    }
     S.byId = null; // built when first needed (see find)
     // channel numbers: the provider's own (num / tvg-chno) or the position in the list
     S.numbers = {};
@@ -1418,27 +1441,53 @@
   var query = "", searchTimer = null;
   function searchScreen() {
     var field = input(query, T("search_hint"), function (v) { query = v; clearTimeout(searchTimer); searchTimer = setTimeout(fill, 300); }, { key: "search", style: "width:1000px" });
-    var results = h("div");
+    var results = h("div", { style: "margin-top:28px" });
     var round = 0;
+    // Films, series and channels each get their own row: one list of the first 60 hits used to fill up with
+    // channels (they come first in the library), so films and series were never found.
+    var KEEP = 300, SHOW = 30;
     function fill() {
-      // the titles are searched in pieces of 8,000, so typing stays smooth with a huge library
-      var mine = ++round, w = Catalog.words(query), found = [], all = S.shelves.all, at = 0;
-      if (!w.length) return show(found);
+      // the whole library is searched in pieces of 8,000, so typing stays smooth with a huge library
+      var mine = ++round, w = Catalog.words(query), all = S.shelves.all, at = 0;
+      var found = { movie: [], series: [], live: [] }, counts = { movie: 0, series: 0, live: 0 };
+      if (!w.length) return show(found, counts);
       (function piece() {
         if (mine !== round) return;
         var end = Math.min(all.length, at + 8000);
-        for (; at < end && found.length < 60; at++) if (Catalog.matches(all[at], w)) found.push(all[at]);
-        if (at < all.length && found.length < 60) setTimeout(piece, 0); else show(found);
+        for (; at < end; at++) {
+          var item = all[at], bucket = found[item.kind];
+          if (!bucket || !Catalog.matches(item, w)) continue;
+          counts[item.kind]++;
+          if (bucket.length < KEEP) bucket.push(item);
+        }
+        if (at < all.length) setTimeout(piece, 0); else show(found, counts);
       })();
     }
-    function show(found) {
-      results.innerHTML = "";
-      var live = found.filter(function (i) { return i.kind === "live"; });
-      if (found.length) {
-        var grid = h("div", { cls: "grid" });
-        found.forEach(function (item) { grid.appendChild(poster(item, function () { open(item, live, live.indexOf(item)); })); });
-        results.appendChild(grid);
+    /** Best first: titles that start with what you typed, then whole words, then the best rated. */
+    function ranked(items) {
+      var q = query.trim().toLowerCase();
+      function score(item) {
+        var t = String(item.title || "").toLowerCase();
+        return (t.indexOf(q) === 0 ? 2 : (" " + t).indexOf(" " + q) >= 0 ? 1 : 0) * 100 + (item.rating || 0);
       }
+      return items.map(function (item, n) { return { item: item, score: score(item), n: n }; })
+        .sort(function (a, b) { return b.score - a.score || a.n - b.n; })
+        .slice(0, SHOW).map(function (x) { return x.item; });
+    }
+    function show(found, counts) {
+      results.innerHTML = "";
+      var any = counts.movie + counts.series + counts.live;
+      [["movie", "nav_movies"], ["series", "nav_series"], ["live", "nav_live"]].forEach(function (pair) {
+        var kind = pair[0], best = ranked(found[kind]);
+        if (!best.length) return;
+        var cards = best.map(function (item) {
+          if (kind === "live") return wide(item, function () { playChannel(item, best); });
+          return poster(item, function () { kind === "series" ? openSeries(item) : openDetail(item); });
+        });
+        var more = counts[kind] > best.length ? T("search_more", counts[kind]) : String(counts[kind]);
+        results.appendChild(shelf(T(pair[1]), cards, more));
+      });
+      var found_ = any;
       if (query.trim().length >= 3) {
         var tv = h("div", { cls: "search-tv" }, [h("h2", { text: T("on_tv") })]);
         results.appendChild(tv);
@@ -1458,7 +1507,7 @@
               { image: c.image || "", time: dayName(p.start) + " " + hm(p.start), sub: c.title, trail: live ? withIcon("dot", T("now"), "red") : reminderFor(c, p) ? icon("bell") : "", key: "t-" + c.id + p.start }));
           });
         });
-      } else if (query.trim() && !found.length) results.appendChild(h("div", { cls: "empty", text: T("no_results") }));
+      } else if (query.trim() && !found_) results.appendChild(h("div", { cls: "empty", text: T("no_results") }));
     }
     fill();
     return h("div", { cls: "scroll-y" }, [h("div", { cls: "page" }, [field, results])]);
@@ -1519,6 +1568,7 @@
     parts.push(h("h2", { text: T("privacy"), style: "margin-top:44px" }));
     parts.push(rowItem(T("stats"), function () { save("share", !sharing()); render(); }, { trail: T(sharing() ? "on" : "off"), sub: T("stats_text"), key: "share" }));
     parts.push(rowItem(T("report"), reportSheet, { key: "report" }));
+    if (canSelfUpdate()) parts.push(rowItem(T("tv_update_check"), function () { checkTvUpdate(true); }, { trail: VERSION, key: "update" }));
     parts.push(h("div", { cls: "empty", style: "margin-top:44px;color:var(--dim)", text: T("version", VERSION) + " · zono.be/privacy.html" }));
     return h("div", { cls: "scroll-y" }, [h("div", { cls: "page", style: "max-width:1300px" }, parts)]);
   }
@@ -1617,7 +1667,8 @@
   // ---- report a problem, anonymous statistics
   function platform() {
     var ua = navigator.userAgent || "", chrome = /Chrome\/(\d+)/.exec(ua);
-    return ((/Web0S|webOS/i.test(ua) ? "LG webOS" : "TV browser") + (chrome ? " (Chrome " + chrome[1] + ")" : "")).slice(0, 40);
+    var kind = window.ZonoAndroid ? "Android TV" : /Web0S|webOS/i.test(ua) ? "LG webOS" : "TV browser";
+    return (kind + (chrome ? " (Chrome " + chrome[1] + ")" : "")).slice(0, 40);
   }
   /** A technical overview for "Report a problem": no logins, nothing about what is watched. */
   function diagnostics() {
@@ -1640,8 +1691,43 @@
     if (!sharing() || !window.nacl) return;
     var day = new Date().toISOString().slice(0, 10);
     if (load("pinged", "") === day) return;
-    post(API + "/ping.php", { id: installId(), version: VERSION, language: lang, windows: platform() }).then(function () { save("pinged", day); }, function () {});
+    var h = healthState(), n = S.items.length, starts = (h.start_ms || []).slice().sort(function (a, b) { return a - b; });
+    var report = { starts: h.starts || 0, errors: h.errors || 0, stalls: h.stalls || 0, worst_stall_ms: h.worst_stall_ms || 0,
+      start_ms: starts.length ? starts[Math.floor(starts.length / 2)] : 0, error_kinds: h.error_kinds || {}, stall_pages: h.stall_pages || {},
+      library: n < 1000 ? "<1k" : n < 10000 ? "1-10k" : n < 50000 ? "10-50k" : n < 100000 ? "50-100k" : "100k+" };
+    post(API + "/ping.php", { id: installId(), version: VERSION, language: lang, windows: platform(), health: report }).then(function () {
+      save("pinged", day);
+      health(function (x) { ["starts", "errors", "stalls", "worst_stall_ms", "error_kinds", "stall_pages"].forEach(function (k) { delete x[k]; }); });
+    }, function () {});
   }
+  // ---- updates for the Android TV app from zono.be/apk (the Play Store and the LG store update by themselves)
+  var TV_VERSION_INFO = window.ZONO_TV_VERSION || "https://raw.githubusercontent.com/scoutr2019/zono/main/tv/version.json";
+  var TV_APK = "https://github.com/scoutr2019/zono/raw/main/tv/Zono-TV.apk";
+  function newerVersion(a, b) {
+    var x = String(a || "").split(".").map(Number), y = String(b || "").split(".").map(Number);
+    for (var i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); }
+    return false;
+  }
+  function canSelfUpdate() { var b = window.ZonoAndroid; try { return !!(b && b.canUpdate && b.canUpdate()); } catch (e) { return false; } }
+  function checkTvUpdate(asked) {
+    if (!canSelfUpdate()) return;
+    request("GET", TV_VERSION_INFO + "?t=" + Date.now(), undefined, {}, 20000, 65536).then(function (text) {
+      var info = JSON.parse(text), v = String(info.version || "");
+      if (!newerVersion(v, VERSION)) { if (asked) toast(T("tv_update_none", VERSION)); return; }
+      if (!asked && load("updateLater", "") === v) return; // "Later": asked again for the next version only
+      if (sheetOpen() || (!player.hidden && !P.mini)) { setTimeout(function () { checkTvUpdate(asked); }, 60000); return; } // never during a film
+      sheet({ title: T("tv_update_title", v), text: T("tv_update_text"), items: [
+        { label: T("tv_update_now"), go: function () { closeSheet(); toast(T("tv_update_downloading", 0)); window.ZonoAndroid.installUpdate(TV_APK, +info.apk || 0); } },
+        { label: T("later"), go: function () { save("updateLater", v); closeSheet(); } }] });
+    }, function (problem) { log("update: " + (problem && problem.message)); if (asked) toast(T("tv_update_failed")); });
+  }
+  /** The app reports how the update goes: downloading (percent), permission (allow installing first), installing, failed. */
+  window.ZonoUpdateEvent = function (state, percent) {
+    if (state === "downloading") toast(T("tv_update_downloading", percent));
+    else if (state === "permission") sheet({ title: T("tv_update_permission_title"), text: T("tv_update_permission"), items: [{ label: T("close"), go: closeSheet }] });
+    else if (state === "failed") toast(T("tv_update_failed"));
+  };
+
   function reportSheet() {
     var message = "";
     var field = input("", T("message"), function (v) { message = v; }, { key: "report-msg" });
@@ -2243,5 +2329,7 @@
   start();
   setInterval(checkReminders, 15000);
   setTimeout(ping, 20000);
-  window.Zono = { key: pressKey, state: S, render: render, buildShelves: buildShelves, mini: mini, P: P, version: VERSION, pair: pair, checkReminders: checkReminders, ping: ping, log: LOG, syncNow: syncNow, toggleFavorite: toggleFavorite }; // for tests
+  setTimeout(checkTvUpdate, 30000);
+  setInterval(checkTvUpdate, 6 * 3600 * 1000);
+  window.Zono = { key: pressKey, state: S, render: render, buildShelves: buildShelves, mini: mini, P: P, version: VERSION, pair: pair, checkReminders: checkReminders, ping: ping, log: LOG, syncNow: syncNow, toggleFavorite: toggleFavorite, checkTvUpdate: checkTvUpdate }; // for tests
 })();
