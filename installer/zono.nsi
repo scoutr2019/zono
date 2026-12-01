@@ -98,6 +98,10 @@ LangString StillRunning ${LANG_DUTCH} "Sluit Zono eerst en klik dan op Opnieuw."
 LangString StillRunning ${LANG_FRENCH} "Fermez d'abord Zono, puis cliquez sur Réessayer."
 LangString StillRunning ${LANG_ENGLISH} "Please close Zono first, then click Retry."
 LangString StillRunning ${LANG_GERMAN} "Schließe zuerst Zono und klicke dann auf Wiederholen."
+LangString CloseFirst ${LANG_DUTCH} "Zono is nog open. Klik op OK: de installatie sluit Zono af en gaat dan verder."
+LangString CloseFirst ${LANG_FRENCH} "Zono est encore ouvert. Cliquez sur OK : l'installation ferme Zono puis continue."
+LangString CloseFirst ${LANG_ENGLISH} "Zono is still open. Click OK: the installer will close Zono and then continue."
+LangString CloseFirst ${LANG_GERMAN} "Zono ist noch geöffnet. Klicke auf OK: Die Installation schließt Zono und macht dann weiter."
 
 ; No language question: NSIS picks Dutch, French, English or German from the Windows display language itself.
 
@@ -106,18 +110,51 @@ Function StartZono
   Exec '"$INSTDIR\Zono.exe"'
 FunctionEnd
 
+!define FIND_ZONO "Get-Process | Where-Object { $$_.Path -and $$_.Path.StartsWith('$INSTDIR\', 'OrdinalIgnoreCase') }"
+
+Function CloseZono
+  ; Zono still open (its window, or the launcher/engine from %LOCALAPPDATA%\Zono): ask, close it the normal
+  ; way (progress is saved), and only end what is still there after 15 seconds.
+  nsExec::ExecToStack `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "if (${FIND_ZONO}) { exit 1 }"`
+  Pop $0
+  Pop $1
+  StrCmp $0 "1" 0 done
+  MessageBox MB_OKCANCEL|MB_ICONINFORMATION "$(CloseFirst)" /SD IDOK IDOK close
+    Abort
+  close:
+  nsExec::ExecToStack `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$p = @(${FIND_ZONO}); $$p | ForEach-Object { [void]$$_.CloseMainWindow() }; $$p | Wait-Process -Timeout 15 -ErrorAction SilentlyContinue; $$p | Where-Object { -not $$_.HasExited } | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 800"`
+  Pop $0
+  Pop $1
+  done:
+FunctionEnd
+
 Section "Zono" Main
   SetOutPath "$INSTDIR"
+  Call CloseZono
+  ; The new Zono goes to a fresh file first (never locked), then takes the place of the old one.
+  Delete "$INSTDIR\Zono.exe.new"
+  File "/oname=Zono.exe.new" "${APP_EXE}"
+  place:
   ; A running Zono.exe cannot be overwritten, but it can be renamed: move it aside, Zono removes it later.
-  IfFileExists "$INSTDIR\Zono.exe" 0 copy
+  IfFileExists "$INSTDIR\Zono.exe" 0 move
     Delete "$INSTDIR\Zono.old.exe"
+    ClearErrors
     Rename "$INSTDIR\Zono.exe" "$INSTDIR\Zono.old.exe"
-  copy:
+    IfErrors 0 move
+      ; an earlier Zono.old.exe is still in use: another name (Zono removes every Zono.old*.exe later)
+      System::Call "kernel32::GetTickCount() i .r0"
+      Rename "$INSTDIR\Zono.exe" "$INSTDIR\Zono.old.$0.exe"
+  move:
   ClearErrors
-  File "/oname=Zono.exe" "${APP_EXE}"
-  IfErrors 0 +3
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(StillRunning)" IDRETRY copy
+  Rename "$INSTDIR\Zono.exe.new" "$INSTDIR\Zono.exe"
+  IfErrors 0 placed
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(StillRunning)" /SD IDCANCEL IDRETRY retry
+    Delete "$INSTDIR\Zono.exe.new"
     Abort
+  retry:
+    Call CloseZono
+    Goto place
+  placed:
 
   ; tell the automatic updater which version is installed here
   FileOpen $0 "$INSTDIR\update.json" w
@@ -151,6 +188,7 @@ Section "Uninstall"
   Delete "$INSTDIR\Zono.exe"
   Delete "$INSTDIR\Zono.old*.exe"
   Delete "$INSTDIR\Zono.exe.part"
+  Delete "$INSTDIR\Zono.exe.new"
   Delete "$INSTDIR\update.json"
   RMDir /r "$INSTDIR\app"
   IfSilent keep
