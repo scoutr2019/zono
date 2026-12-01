@@ -12,5 +12,6 @@
   "iconColor": "#5558f5",
   "resolution": "1920x1080",
   "disableBackHistoryAPI": true,
-  "uiRevision": 2
+  "uiRevision": 2,
+  "requiredACG": []
 }

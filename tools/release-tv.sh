@@ -10,7 +10,7 @@ VERSION=$(grep -o 'VERSION = "[^"]*"' webos/js/app.js | cut -d'"' -f2)
 NOTES=${1:-"Zono for TV $VERSION"}
 OUT=$(mktemp -d)
 
-rm -rf webos/dist && (cd webos && ares-package . -o dist >/dev/null)
+rm -rf webos/dist && sh webos/build.sh >/dev/null  # only the app's own files (no tests or notes on the TV)
 cp webos/dist/*_"$VERSION"_all.ipk "$OUT/Zono-TV.ipk"
 # two editions: the APK on zono.be updates itself ("site"); the Play Store bundle leaves updates to Play ("play")
 (cd android && ./gradlew --no-daemon -q assembleSiteRelease bundlePlayRelease)
