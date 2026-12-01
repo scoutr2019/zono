@@ -66,6 +66,32 @@ class Images(unittest.TestCase):
             app.download_image(self.base + "/missing.png")
         self.assertIsNone(app.safe(app.cover, self.base + "/missing.png", (10, 10)))
 
+    def test_server_that_never_answers_is_skipped_for_a_while(self):
+        """Some providers' picture servers just do not answer. Every poster waited up to 24 s for them (three
+        ways x 8 s) and nothing else loaded. Now: at most 10 s a picture, and after three misses the server is
+        skipped for two minutes, so the drawn posters show at once."""
+        import socket
+        from unittest import mock
+        from urllib.error import URLError
+        calls = []
+
+        def never(request, timeout=0):
+            calls.append(timeout)
+            raise URLError(socket.timeout("timed out"))
+        host = "slow-pictures.example"
+        app._dead_hosts.pop(host, None)
+        app._slow_hosts.pop(host, None)
+        with mock.patch.object(app, "_image_attempts", lambda url: [(0, never, url), (1, never, url), (2, never, url)]):
+            for _ in range(3):
+                with self.assertRaises(OSError):
+                    app.download_image(f"http://{host}/poster.png")
+            self.assertTrue(all(t <= 8 for t in calls))
+            tried = len(calls)
+            with self.assertRaises(OSError):
+                app.download_image(f"http://{host}/other.png")
+            self.assertEqual(len(calls), tried, "the server is skipped now, without waiting")
+        app._dead_hosts.pop(host, None)
+
     def test_only_web_links(self):
         with self.assertRaises(ValueError):
             app.download_image("file:///c:/windows/win.ini")

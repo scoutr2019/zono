@@ -3,6 +3,8 @@
 ## 2.4.7
 - "Meer tonen" bij films, series en zenders voegt de volgende titels onderaan toe: geen zwart scherm meer en je blijft op je plaats (voorheen werd de hele pagina opnieuw opgebouwd).
 - Scroll je naar het einde van zo'n lijst, dan komen de volgende titels vanzelf.
+- Zoeken: de postertjes in het zoekvak laden meteen. Ze hebben eigen werkers en wachten niet meer achter de honderden posters van de pagina eronder.
+- Een afbeeldingsserver die niet antwoordt, houdt Zono niet meer op: hoogstens 10 seconden per afbeelding (voorheen tot 24), en na drie keer wordt die server twee minuten overgeslagen, zodat meteen de getekende poster verschijnt.
 
 ## 2.4.6
 - De ronde zoekknop rechtsboven kreeg soms een vierkant in de kleur van een vorige slide. Opgelost: hij volgt nu elke slide, ook nadat de pagina opnieuw opgebouwd werd.

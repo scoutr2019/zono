@@ -141,6 +141,14 @@ def _image_attempts(url):
 _dead_hosts = {}  # host -> until when it is skipped: a picture server that does not exist at all
 
 
+_slow_hosts = {}  # host -> pictures in a row that timed out
+
+
+def _timed_out(error):
+    reason = getattr(error, "reason", error)
+    return isinstance(reason, (TimeoutError, socket.timeout)) or "timed out" in str(reason).lower()
+
+
 def _unknown_host(error):
     reason = getattr(error, "reason", error)
     return isinstance(reason, socket.gaierror)
@@ -196,11 +204,16 @@ def download_image(url, limit=5 * 1024 * 1024):
     if _dead_hosts.get(host, 0) > monotonic():
         raise OSError(f"{host} bestaat niet")
     raw, last_error, unknown = None, None, False
+    give_up = monotonic() + 10  # all ways together: a server that does not answer once took up to 24 s a picture
     for route, open_url, link in _image_attempts(url):
+        left = give_up - monotonic()
+        if left < 1:
+            break
         try:
-            with open_url(Request(link, headers=IMAGE_HEADERS), timeout=8) as response:
+            with open_url(Request(link, headers=IMAGE_HEADERS), timeout=min(8, left)) as response:
                 raw = response.read(limit + 1)
             _image_route[host] = route
+            _slow_hosts.pop(host, None)
             break
         except HTTPError as error:
             last_error = error
@@ -214,6 +227,13 @@ def download_image(url, limit=5 * 1024 * 1024):
             raise last_error  # one missing picture is normal: not worth a note in the log
         if unknown:
             _dead_hosts[host] = monotonic() + 600  # do not wait for this server for every poster
+        elif _timed_out(last_error):
+            # a server that keeps not answering: skip it for two minutes (the drawn poster shows at once), instead
+            # of keeping every picture worker waiting for it and nothing else loading
+            misses = _slow_hosts[host] = _slow_hosts.get(host, 0) + 1
+            if misses >= 3:
+                _dead_hosts[host] = monotonic() + 120
+                _slow_hosts.pop(host, None)
         count = _image_failures[host] = _image_failures.get(host, 0) + 1
         if count == 3:  # one note per server, after a few misses, so a dead link does not flood the log
             trace(f"afbeeldingen van {host} laden niet: {type(last_error).__name__}: {last_error}")
@@ -377,6 +397,8 @@ class Zono:
         self.workers = ThreadPoolExecutor(max_workers=3)
         self.background_workers = ThreadPoolExecutor(max_workers=2)  # library, saving, sync, statistics
         self.update_workers = ThreadPoolExecutor(max_workers=1)  # looking for and downloading updates
+        # pictures in the search box: never behind the hundreds of posters of the page underneath
+        self.search_art_workers = ThreadPoolExecutor(max_workers=3)
         self.art_workers = ThreadPoolExecutor(max_workers=5)
         self.art_lock = threading.BoundedSemaphore(3)
         self.art_fix, self.art_fix_saved, self.art_fix_dirty = {}, monotonic(), False
@@ -3724,7 +3746,7 @@ class Zono:
             widget.configure(image=widget.photos[1 if widget.hovered else 0])
         self.art_jobs.append(self.run(build, done, lambda _: None, artwork=True))
 
-    def load_logo(self, widget, item, size):
+    def load_logo(self, widget, item, size, executor=None):
         url = art_url(item, "image")
         title = str(item["title"])
         key = ("logo", url or title, title, size)
@@ -3740,7 +3762,7 @@ class Zono:
                 widget.photo = photo
                 widget.configure(image=photo)
         self.art_jobs.append(self.run(lambda: ui.logo_badge(title, size, safe(cover, url, (S(160), S(160)), True) if url else None),
-                                      done, lambda _: None, artwork=True))
+                                      done, lambda _: None, artwork=True, executor=executor))
 
     # ------------------------------------------------------------ programme guide data
 
@@ -5823,9 +5845,9 @@ class Zono:
             sub = f"★ {score(item):.1f}  ·  " + sub
         label(texts, elide(sub, 9, width - S(120)), 9, MUTED, SIDE).pack(anchor="w")
         if live:
-            self.load_logo(thumb, item, S(40))
+            self.load_logo(thumb, item, S(40), executor=self.search_art_workers)
         else:
-            self.load_thumb(thumb, item, (S(34), S(50)))
+            self.load_thumb(thumb, item, (S(34), S(50)), executor=self.search_art_workers)
         index = len(self.search_rows)
         row.activate = (lambda: self.open_player(item, lives)) if live else (lambda: self.show_detail(item))
         row.paint = lambda flag: ui.set_bg(row, RAISED if flag else SIDE)
@@ -5858,7 +5880,7 @@ class Zono:
             self.detail_item = None
             self.query.set(text)
 
-    def load_thumb(self, widget, item, size):
+    def load_thumb(self, widget, item, size, executor=None):
         url = art_url(item, "image")
         key = ("thumb", url or item.get("title"), size)
         if key in self.logo_cache:
@@ -5875,7 +5897,7 @@ class Zono:
             self.remember_photo(self.logo_cache, key, photo, 600)
             if widget.winfo_exists():
                 widget.configure(image=photo)
-        self.run(build, done, lambda _: None, artwork=True)
+        self.run(build, done, lambda _: None, artwork=True, executor=executor)
 
     @staticmethod
     def remember_photo(cache, key, photo, limit):
@@ -7995,7 +8017,7 @@ class Zono:
         step(self.remote.stop)
         step(health.save)
         for name in ("workers", "art_workers", "guide_workers", "download_workers", "info_workers",
-                     "background_workers", "update_workers"):
+                     "background_workers", "update_workers", "search_art_workers"):
             executor = getattr(self, name, None)
             if executor is not None:
                 executor.shutdown(wait=False, cancel_futures=True)

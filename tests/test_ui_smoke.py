@@ -120,6 +120,38 @@ class Smoke(unittest.TestCase):
         z.close_search()
         self.assert_clean("search")
 
+    def test_3b_search_pictures_do_not_wait_for_the_page(self):
+        """The little posters in the search box have their own workers: a page full of slow posters underneath
+        made them wait (the search seemed not to load)."""
+        import threading
+        z = self.zono
+        z.select("home")
+        self.pump(0.5)
+        gate = threading.Event()
+        blocked = [z.art_workers.submit(gate.wait, 30) for _ in range(12)]  # every page poster worker stuck
+        try:
+            z.logo_cache.clear()  # not from an earlier search: they must really load now
+            z.open_search()
+            self.pump(0.3)
+            z.search_var.set("film")
+            z.update_suggestions()
+            self.assertTrue(z.search_rows)
+            placeholder = {str(r.winfo_children()[0].cget("image")) for r in z.search_rows}
+
+            def waiting():
+                return [r for r in z.search_rows if str(r.winfo_children()[0].cget("image")) in placeholder]
+            end = time.monotonic() + 6
+            while time.monotonic() < end and waiting():
+                self.pump(0.05)
+            self.assertEqual(waiting(), [], "the search posters loaded while the page's workers were busy")
+        finally:
+            gate.set()
+            for job in blocked:
+                job.result(timeout=5)
+            z.close_search()
+        self.pump(0.3)
+        self.assert_clean("search pictures")
+
     def test_4_play_episode_and_player(self):
         z = self.zono
         _, episodes = fakes.details(None, {"id": "s0", "kind": "series"})
