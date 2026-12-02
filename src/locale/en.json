@@ -644,5 +644,20 @@
   "Jaar": "Year",
   "Nog niet gezien": "Unwatched",
   "Vul een jaartal met vier cijfers in.": "Enter a four-digit year.",
-  "Toepassen": "Apply"
+  "Toepassen": "Apply",
+ "Kijklijsten": "Watchlists",
+ "Bewaar films en series in je eigen lijsten.": "Save movies and series in your own lists.",
+ "Nieuwe kijklijst": "New watchlist",
+ "Naam wijzigen": "Rename",
+ "Kijklijst verwijderen": "Delete watchlist",
+ "Kijklijst “{}” verwijderen?": "Delete the watchlist “{}”?",
+ "Sommige bewaarde titels zijn niet beschikbaar in je huidige bibliotheek.": "Some saved titles are unavailable in your current library.",
+ "Gebruik ‘Kijklijst’ bij een film of serie om die hier te bewaren.": "Use ‘Watchlist’ on a movie or series to save it here.",
+ "Je hebt het maximum aantal kijklijsten bereikt.": "You’ve reached the watchlist limit.",
+ "Kies een unieke naam met 1 tot 48 tekens.": "Choose a unique name with 1 to 48 characters.",
+ "Kijklijst bijgewerkt": "Watchlist updated",
+ "Kijklijst": "Watchlist",
+ "Uit lijst halen": "Remove from list",
+ "Aan lijst toevoegen": "Add to list",
+ "Deze kijklijst is vol.": "This watchlist is full."
 }

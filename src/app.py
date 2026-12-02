@@ -50,11 +50,12 @@ import subtitles
 import telemetry
 import updater
 import vod_filters
+import watchlists
 from i18n import T
 
 VERSION = "2.5.0"
 TABS = {"home": T("Ontdekken"), "live": T("Live TV"), "guide": T("TV-gids"), "movie": T("Films"), "series": T("Series"),
-        "favorites": T("Favorieten"), "downloads": T("Downloads"), "settings": T("Instellingen")}
+        "favorites": T("Favorieten"), "watchlists": T("Kijklijsten"), "downloads": T("Downloads"), "settings": T("Instellingen")}
 SAFE_MODE = False
 STARTED = perf_counter()
 _TRACE_START = monotonic()
@@ -554,6 +555,12 @@ class Zono:
         self.preferences = data.read_json(data.STATE.with_name("preferences.json"), {})
         self.volume = int(self.preferences.get("volume", 75))
         self.favorites = state.get("favorites", {})
+        try:
+            self.watchlists = watchlists.normalize(data.read_json_safely(data.STATE.with_name("watchlists.json")))
+        except (OSError, ValueError):
+            self.watchlists = {}
+        self.watchlist_id = None
+        self.watchlist_index = None
         self.progress = state.get("progress", {})
         self.downloaded = data.unseal(data.read_json(data.STATE.with_name("downloads.json"), []), self.source)
         reminders = data.unseal(data.read_json(data.STATE.with_name("reminders.json"), {}), self.source)
@@ -1068,6 +1075,7 @@ class Zono:
         view = prepared if prepared is not None and prepared["raw"] is library else self.prepare_library(library)
         self.raw_library = library
         self.library = view["library"]
+        self.watchlist_index = None
         self.search_pool = view["search_pool"]
         self.search_cache = ("", None)
         self.by_kind, self.best, self.rated = view["by_kind"], view["best"], view["rated"]
@@ -1153,6 +1161,7 @@ class Zono:
         item(side, "series", "series")
         separator(side)
         item(side, "favorites", "heart")
+        item(side, "watchlists", "folder")
         item(side, "downloads", "download")
         item(side, "phone", "phone", T("Op je telefoon"), lambda: self.open_share())
 
@@ -1516,7 +1525,7 @@ class Zono:
         if self.search_job:
             self.root.after_cancel(self.search_job)
             self.search_job = None
-        manual_catalogue = self.tab in ("movie", "series") and not self.query.get().strip()
+        manual_catalogue = self.tab in ("movie", "series", "watchlists") and not self.query.get().strip()
         self.limit = CATALOGUE_PAGE_SIZE if manual_catalogue else 30
         self.render()
         self.canvas.yview_moveto(0)
@@ -1595,6 +1604,9 @@ class Zono:
         if self.tab == "home":
             self.home_view()
             return
+        if self.tab == "watchlists":
+            self.watchlists_view()
+            return
         if self.tab == "favorites":
             entries = list(self.favorites.values())
             self.page_header(T("Favorieten"), T('{} bewaarde titels en zenders').format(number(len(entries))))
@@ -1611,6 +1623,136 @@ class Zono:
         if filters:
             entries = [item for item in entries if vod_filters.matches(item, filters, self.watched)]
         self.section(None, entries, grid=True, manual_grid=True)
+
+    def commit_watchlists(self, updated):
+        try:
+            data.write_json(data.STATE.with_name("watchlists.json"), updated, backup=True)
+        except OSError as error:
+            messagebox.showerror("Zono", error_text(error), parent=self.root)
+            return False
+        self.watchlists = updated
+        return True
+
+    def watchlists_view(self):
+        head = self.page_header(T("Kijklijsten"), T("Bewaar films en series in je eigen lijsten."))
+        Pill(head, T("Nieuwe kijklijst"), self.edit_watchlist, icon="folder", kind="ghost", h=36).pack(
+            anchor="w", pady=(S(10), 0))
+        choices = list(self.watchlists)
+        if not choices:
+            return
+        if self.watchlist_id not in self.watchlists:
+            self.watchlist_id = choices[0]
+        lid = self.watchlist_id
+        row = self.watchlists[lid]
+        bar = tk.Frame(self.content, bg=BG)
+        bar.pack(fill="x", padx=S(44), pady=(0, S(16)))
+        pick = ttk.Combobox(bar, values=[self.watchlists[i]["name"] for i in choices], state="readonly", width=26)
+        pick.current(choices.index(lid))
+        pick.pack(side="left")
+
+        def select_list(_):
+            if pick.current() >= 0:
+                self.watchlist_id = choices[pick.current()]
+                self.reset_view()
+
+        def delete():
+            if messagebox.askyesno(T("Kijklijst verwijderen"), T('Kijklijst “{}” verwijderen?').format(row["name"]),
+                                   parent=self.root):
+                updated = {key: value for key, value in self.watchlists.items() if key != lid}
+                if self.commit_watchlists(updated):
+                    self.reset_view()
+
+        pick.bind("<<ComboboxSelected>>", select_list)
+        Pill(bar, T("Naam wijzigen"), lambda: self.edit_watchlist(lid), kind="ghost", icon="pencil", h=32).pack(
+            side="left", padx=S(8))
+        Pill(bar, T("Verwijderen"), delete, kind="ghost", icon="trash", h=32).pack(side="left")
+        if row["titles"] and self.watchlist_index is None:
+            # Only index the active, filtered catalogue, and only on first visiting a populated list.
+            self.watchlist_index = {watchlists.title_key(item): item
+                                    for kind in watchlists.KINDS for item in self.by_kind.get(kind, ())}
+        index = self.watchlist_index or {}
+        entries = [index[key] for key in row["titles"] if key in index]
+        if len(entries) < len(row["titles"]):
+            label(self.content, T("Sommige bewaarde titels zijn niet beschikbaar in je huidige bibliotheek."),
+                  10, MUTED, wraplength=S(430), justify="left").pack(anchor="w", padx=S(44), pady=(0, S(12)))
+        self.section(None, entries, grid=True, manual_grid=True,
+                     empty=T("Gebruik ‘Kijklijst’ bij een film of serie om die hier te bewaren."))
+
+    def edit_watchlist(self, lid=None, item=None):
+        if lid is None and len(self.watchlists) >= watchlists.MAX_LISTS:
+            self.toast(T("Je hebt het maximum aantal kijklijsten bereikt."), "close")
+            return
+        panel = self.sheet(420, 230)
+        box = tk.Frame(panel, bg=SIDE, padx=S(24), pady=S(22))
+        box.pack(fill="both", expand=True)
+        title = T("Naam wijzigen") if lid else T("Nieuwe kijklijst")
+        label(box, title, 18, TEXT, SIDE, True).pack(anchor="w")
+        name = tk.StringVar(value=self.watchlists[lid]["name"] if lid else "")
+        field = self.field(box, T("Naam"), name)
+        status = label(box, "", 10, ACCENT_SOFT, SIDE, wraplength=S(360), justify="left")
+        status.pack(anchor="w", pady=S(6))
+
+        def save(_=None):
+            value = " ".join(name.get().split())
+            if not watchlists.name_available(self.watchlists, value, lid):
+                status.configure(text=T("Kies een unieke naam met 1 tot 48 tekens."))
+                return
+            identity = lid or watchlists.new_id()
+            keys = self.watchlists[lid]["titles"] if lid else []
+            key = watchlists.title_key(item) if item else None
+            if key:
+                keys = [key]
+            if self.commit_watchlists(dict(self.watchlists, **{identity: {"name": value, "titles": keys}})):
+                panel.close()
+                if self.tab == "watchlists" and self.detail_item is None:
+                    self.watchlist_id = identity
+                    self.reset_view()
+                if item:
+                    self.toast(T("Kijklijst bijgewerkt"))
+
+        field.bind("<Return>", save)
+        field.focus_set()
+        Pill(box, T("Opslaan"), save, kind="primary", h=38).pack(anchor="w")
+
+    def choose_watchlist(self, item):
+        key = watchlists.title_key(item)
+        if not key:
+            return
+        if not self.watchlists:
+            self.edit_watchlist(item=item)
+            return
+        panel = self.sheet(420, 230)
+        box = tk.Frame(panel, bg=SIDE, padx=S(24), pady=S(22))
+        box.pack(fill="both", expand=True)
+        label(box, T("Kijklijst"), 18, TEXT, SIDE, True).pack(anchor="w")
+        label(box, item["title"], 11, SOFT, SIDE, wraplength=S(360), justify="left").pack(anchor="w", pady=S(8))
+        choices = list(self.watchlists)
+        pick = ttk.Combobox(box, values=[self.watchlists[lid]["name"] for lid in choices], state="readonly", width=30)
+        current = self.watchlist_id if self.tab == "watchlists" else next(
+            (lid for lid in choices if key in self.watchlists[lid]["titles"]), None)
+        pick.current(choices.index(current) if current in choices else 0)
+        pick.pack(anchor="w", pady=(0, S(10)))
+
+        def caption():
+            selected = choices[pick.current()]
+            return T("Uit lijst halen") if key in self.watchlists[selected]["titles"] else T("Aan lijst toevoegen")
+
+        def toggle():
+            updated = watchlists.with_title(self.watchlists, choices[pick.current()], key)
+            if updated is None:
+                self.toast(T("Deze kijklijst is vol."), "close")
+            elif self.commit_watchlists(updated):
+                panel.close()
+                if self.tab == "watchlists" and self.detail_item is None:
+                    self.reset_view()
+                self.toast(T("Kijklijst bijgewerkt"))
+
+        actions = tk.Frame(box, bg=SIDE)
+        actions.pack(anchor="w")
+        action = Pill(actions, caption(), toggle, kind="primary", h=36)
+        action.pack(side="left", padx=(0, S(8)))
+        pick.bind("<<ComboboxSelected>>", lambda _: action.update_pill(text=caption()))
+        Pill(actions, T("Nieuwe kijklijst"), lambda: self.edit_watchlist(item=item), kind="ghost", h=36).pack(side="left")
 
     def vod_filter_button(self, filters):
         caption = T("Filters") + (f"  ·  {len(filters)}" if filters else "")
@@ -2588,6 +2730,8 @@ class Zono:
                 info = self.show_quick_info if item["kind"] in ("movie", "series") else self.show_detail
                 actions.append(("info", T("Meer info"), lambda: info(item)))
             actions.append(("heart_fill" if favorite else "heart", T("Favoriet"), lambda: self.hero_favorite(canvas, item)))
+            if canvas.detail and item["kind"] in watchlists.KINDS:
+                actions.append(("folder", T("Kijklijst"), lambda: self.choose_watchlist(item)))
             if canvas.detail and item.get("trailer"):
                 actions.append(("trailer", "Trailer", lambda: self.open_trailer(item)))
             if canvas.detail and item["kind"] == "movie":
@@ -2677,7 +2821,12 @@ class Zono:
         def full_details():
             panel.close()
             self.show_detail(item)
-        Pill(block, T("Alle details"), full_details, kind="ghost", h=38).pack(anchor="w", pady=(S(16), 0))
+        actions = tk.Frame(block, bg=SIDE)
+        actions.pack(anchor="w", pady=(S(16), 0))
+        Pill(actions, T("Alle details"), full_details, kind="ghost", h=38).pack(side="left")
+        if item.get("kind") in watchlists.KINDS:
+            Pill(actions, T("Kijklijst"), lambda: self.choose_watchlist(item), icon="folder", kind="ghost", h=38).pack(
+                side="left", padx=S(8))
 
         extra = self.tmdb_cache.get(item["id"], {})
         item_plot = item.get("plot") or item.get("description") or extra.get("overview")
