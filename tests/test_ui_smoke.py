@@ -171,7 +171,8 @@ class Smoke(unittest.TestCase):
             button.fire()
             self.pump(0.15)
             nodes = list(self.app.ui.descendants(z.main))
-            field = next(w for w in nodes if isinstance(w, self.app.tk.Entry))
+            field = next(w for w in nodes if isinstance(w, self.app.tk.Entry) and w is not z.search
+                         and w.winfo_ismapped())
             field.insert(0, "2024")
             next(w for w in nodes if isinstance(w, self.app.Switch)).toggle()
             next(w for w in nodes if isinstance(w, self.app.Pill)
