@@ -148,6 +148,50 @@ class Smoke(unittest.TestCase):
         z.sheet_close()
         self.assert_clean("quick information")
 
+    def test_3a2_vod_filters_from_the_real_controls(self):
+        z = self.zono
+        z.select("movie")
+        self.pump(0.35)
+        matches = [it for it in z.by_kind["movie"] if self.app.vod_filters.release_year(it) == "2024"]
+        self.assertGreater(len(matches), 2)
+        watched = matches[0]
+        saved = z.watched.copy()
+        real_section, captured = z.section, []
+
+        def observed(title, entries, *args, **kwargs):
+            if kwargs.get("grid"):
+                captured.append(list(entries))
+            return real_section(title, entries, *args, **kwargs)
+
+        try:
+            z.watched[watched["id"]] = 1
+            z.section = observed
+            button = next(w for w in self.app.ui.descendants(z.content)
+                          if isinstance(w, self.app.Pill) and w.opts["text"] == self.app.T("Filters"))
+            button.fire()
+            self.pump(0.15)
+            nodes = list(self.app.ui.descendants(z.main))
+            field = next(w for w in nodes if isinstance(w, self.app.tk.Entry))
+            field.insert(0, "2024")
+            next(w for w in nodes if isinstance(w, self.app.Switch)).toggle()
+            next(w for w in nodes if isinstance(w, self.app.Pill)
+                 and w.opts["text"] == self.app.T("Toepassen")).fire()
+            self.pump(0.35)
+            self.assertEqual(z.preferences["vod_filters"], {"year": "2024", "unwatched": True})
+            self.assertTrue(captured[-1])
+            self.assertNotIn(watched["id"], {it["id"] for it in captured[-1]})
+            self.assertEqual({self.app.vod_filters.release_year(it) for it in captured[-1]}, {"2024"})
+            z.query.set("film")
+            self.pump(0.5)
+            self.assertTrue(captured[-1])
+            self.assertEqual({self.app.vod_filters.release_year(it) for it in captured[-1]}, {"2024"})
+        finally:
+            del z.section
+            z.watched = saved
+            z.remember_preference("vod_filters", {})
+            z.select("home")
+        self.assert_clean("catalogue filters")
+
     def test_3b_search_pictures_do_not_wait_for_the_page(self):
         """The little posters in the search box have their own workers: a page full of slow posters underneath
         made them wait (the search seemed not to load)."""

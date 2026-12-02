@@ -155,6 +155,10 @@ def catalog(source):
                 rating = _number(row.get("rating")) or _number(row.get("rating_5based")) * 2
                 entry["rating"] = round(min(rating, 10.0), 1)
                 entry["added"] = int(_number(row.get("added") or row.get("last_modified")))
+                for date_key in ("year", "release_year", "releasedate", "releaseDate"):
+                    value = row.get(date_key)
+                    if isinstance(value, (str, int)) and value:
+                        entry[date_key] = value
                 wide = row.get("backdrop_path")
                 wide = wide[0] if isinstance(wide, list) and wide else wide
                 if isinstance(wide, str) and wide.startswith(("http://", "https://")):
