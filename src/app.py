@@ -49,6 +49,7 @@ import netfix
 import subtitles
 import telemetry
 import updater
+import vod_filters
 from i18n import T
 
 VERSION = "2.5.0"
@@ -1582,8 +1583,11 @@ class Zono:
                 self.guide_view(pool, entries)
             return
         if query:
-            results = [i for i in self.library if query in str(i["title"]).casefold()]
+            filters = vod_filters.normalize(self.preferences.get("vod_filters"))
+            results = [i for i in self.library if query in str(i["title"]).casefold()
+                       and (not filters or vod_filters.matches(i, filters, self.watched))]
             self.page_header(T("Zoekresultaten"), T('{} titels voor “{}”').format(number(len(results)), self.query.get().strip()))
+            self.vod_filter_button(filters)
             programmes = self.guide_results(query)
             if results or not programmes:
                 self.section(None, results, grid=True)
@@ -1602,7 +1606,48 @@ class Zono:
         self.page_header(TABS[self.tab], count_text.format(number(len(pool))))
         self.category_chips(pool)
         entries = pool if self.category is None else [i for i in pool if self.in_category(i)]
+        filters = vod_filters.normalize(self.preferences.get("vod_filters"))
+        self.vod_filter_button(filters)
+        if filters:
+            entries = [item for item in entries if vod_filters.matches(item, filters, self.watched)]
         self.section(None, entries, grid=True, manual_grid=True)
+
+    def vod_filter_button(self, filters):
+        caption = T("Filters") + (f"  ·  {len(filters)}" if filters else "")
+        Pill(self.content, caption, self.show_vod_filters, kind="chip", h=34).pack(
+            anchor="w", padx=S(44), pady=(0, S(10)))
+
+    def show_vod_filters(self):
+        filters = vod_filters.normalize(self.preferences.get("vod_filters"))
+        panel = self.sheet(420, 290)
+        box = tk.Frame(panel, bg=SIDE, padx=S(22), pady=S(22))
+        box.pack(fill="both", expand=True)
+        label(box, T("Filters"), 19, TEXT, SIDE, True).pack(anchor="w", pady=(0, S(14)))
+        year = tk.StringVar(value=filters.get("year", ""))
+        entry = self.field(box, T("Jaar"), year)
+        line = tk.Frame(box, bg=SIDE)
+        line.pack(fill="x")
+        label(line, T("Nog niet gezien"), 11, TEXT, SIDE).pack(side="left")
+        choice = Switch(line, filters.get("unwatched", False))
+        choice.pack(side="right")
+        error = label(box, "", 10, ACCENT_SOFT, SIDE, wraplength=S(355), justify="left")
+        error.pack(anchor="w", pady=(S(7), 0))
+
+        def apply(value=None):
+            raw = year.get().strip()
+            if value is None and raw and not vod_filters.valid_year(raw):
+                error.configure(text=T("Vul een jaartal met vier cijfers in."))
+                return
+            selected = value if value is not None else {"year": raw, "unwatched": choice.value}
+            self.remember_preference("vod_filters", vod_filters.normalize(selected))
+            panel.close()
+            self.reset_view()
+
+        buttons = tk.Frame(box, bg=SIDE)
+        buttons.pack(fill="x", pady=(S(12), 0))
+        Pill(buttons, T("Wissen"), lambda: apply({}), kind="ghost", h=36).pack(side="left")
+        Pill(buttons, T("Toepassen"), apply, kind="primary", h=36).pack(side="right")
+        entry.bind("<Return>", lambda _: apply())
 
     def page_header(self, title, subtitle=None, parent=None):
         head = tk.Frame(parent or self.content, bg=BG)
