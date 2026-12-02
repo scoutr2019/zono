@@ -6242,9 +6242,24 @@ class Zono:
         options.append(":avcodec-hw=any" if self.preferences.get("hw_decode", True) else ":avcodec-hw=none")
         return options
 
+    def schedule_reconnect(self, session):
+        if self.preferences.get("reconnect", True) and session["retries"] < 3:
+            session["retries"] += 1
+            session["reconnecting"] = True
+            self.toast(T('Verbinding weggevallen · opnieuw verbinden ({}/3)').format(session['retries']), "refresh")
+            self.reconnect_job = self.root.after(1500, lambda: self.retry(session))
+            return
+        session["reconnecting"] = False
+        busy = bool(self.recorders) or (self.remote.running and self.remote.converter)
+        self.toast(T("Deze stream start niet · ") + (T("er loopt nog een opname of een stream naar je telefoon")
+                                                  if busy else T("probeer een andere zender of herstart Zono")), "close")
+
     def retry(self, session):
+        if self.session is not session:
+            return
         self.reconnect_job = None
-        if self.session is not session or not self.engine:
+        if not self.engine:
+            session["reconnecting"] = False
             return
         buffer = session.get("buffer")
         if buffer is not None:
@@ -6261,6 +6276,9 @@ class Zono:
         try:
             self.engine.open(session["url"], session["options"])
         except (ValueError, OSError):
+            # VLC can reject a restart immediately. Without another timer,
+            # failed=True leaves the UI stuck on "reconnecting" indefinitely.
+            self.schedule_reconnect(session)
             return
         session.update(failed=False, ended=False, state=None, reconnecting=False)
         session.pop("playing_since", None)
@@ -6604,16 +6622,7 @@ class Zono:
                 data.log_error(f"{datetime.now():%Y-%m-%d %H:%M:%S}  Zender valt telkens weg: {session['item'].get('title', '')} "
                                f"(VLC-status {state}). Speelt er nog iets op een ander toestel? Veel abonnementen laten "
                                f"maar één stream tegelijk toe.")
-            if self.preferences.get("reconnect", True) and session["retries"] < 3:
-                session["retries"] += 1
-                session["reconnecting"] = True
-                self.toast(T('Verbinding weggevallen · opnieuw verbinden ({}/3)').format(session['retries']), "refresh")
-                self.reconnect_job = self.root.after(1500, lambda: self.retry(session))
-            else:
-                session["reconnecting"] = False
-                busy = bool(self.recorders) or (self.remote.running and self.remote.converter)
-                self.toast(T("Deze stream start niet · ") + (T("er loopt nog een opname of een stream naar je telefoon")
-                                                          if busy else T("probeer een andere zender of herstart Zono")), "close")
+            self.schedule_reconnect(session)
         elif state == 6 and not session["ended"]:
             session["ended"] = True
             self.remember_progress(ended=True)
