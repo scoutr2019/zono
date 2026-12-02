@@ -637,5 +637,7 @@
  "De update werd tegengehouden door je virusscanner (vals alarm). Download Zono opnieuw via zono.be.": "Your virus scanner blocked the update (false alarm). Download Zono again from zono.be.",
  "Eén keer per dag: een willekeurig nummer, de versie, de taal, de Windows-versie en hoe Zono het doet (crashes, haperingen, opstarttijd, soort fouten). Nooit wat je kijkt, je provider of je naam. Zo weten we hoeveel mensen Zono gebruiken en wat we moeten verbeteren.": "Once a day: a random number, the version, the language, the Windows version and how Zono is doing (crashes, hangs, start time, kinds of errors). Never what you watch, your provider or your name. This tells us how many people use Zono and what to improve.",
  "Je hebt Zono uit de Microsoft Store: de Store houdt Zono automatisch bij.": "You got Zono from the Microsoft Store: the Store keeps Zono up to date automatically.",
- "Openen in de Microsoft Store": "Open in the Microsoft Store"
+ "Openen in de Microsoft Store": "Open in the Microsoft Store",
+  "Alle details": "All details",
+  "Geen beschrijving beschikbaar.": "No description available."
 }

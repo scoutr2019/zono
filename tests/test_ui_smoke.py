@@ -120,6 +120,34 @@ class Smoke(unittest.TestCase):
         z.close_search()
         self.assert_clean("search")
 
+    def test_3a_poster_info_stays_on_the_catalogue(self):
+        z = self.zono
+        for tab in ("movie", "series"):
+            z.select(tab)
+            self.pump(0.55)
+            page = z.content
+            button = next(w for w in self.app.ui.descendants(page)
+                          if isinstance(w, self.app.Pill) and w.opts.get("icon") == "info")
+            button.fire()
+            self.pump(0.65)
+            self.assertIs(z.content, page)
+            self.assertIsNone(z.detail_item)
+            labels = [str(w.cget("text")) for w in self.app.ui.descendants(z.main)
+                      if isinstance(w, self.app.tk.Label)]
+            self.assertTrue(any("Een verhaal over een stad aan zee." in t for t in labels))
+            self.assertTrue(any("Mysterie" in t and "2024" in t for t in labels))
+            self.assertTrue(any("Emma Claes" in t for t in labels))
+            z.sheet_close()
+            self.pump(0.15)
+            self.assertIs(z.content, page)
+        z.show_quick_info({"id": "no-meta", "kind": "movie", "title": "No metadata"})
+        self.pump(0.15)
+        labels = [str(w.cget("text")) for w in self.app.ui.descendants(z.main)
+                  if isinstance(w, self.app.tk.Label)]
+        self.assertIn(self.app.T("Geen beschrijving beschikbaar."), labels)
+        z.sheet_close()
+        self.assert_clean("quick information")
+
     def test_3b_search_pictures_do_not_wait_for_the_page(self):
         """The little posters in the search box have their own workers: a page full of slow posters underneath
         made them wait (the search seemed not to load)."""
