@@ -1,8 +1,11 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
 import series_tracks as prefs
 from app import Zono
+import catalogue as data
 
 
 class SeriesTrackTests(unittest.TestCase):
@@ -84,3 +87,16 @@ class SeriesTrackTests(unittest.TestCase):
             zono.choose_playback_track("subtitles", 9, Mock())
             zono.root.after.call_args.args[1]()
             save.assert_not_called()
+
+    def test_removing_main_profile_also_erases_its_new_local_data(self):
+        with TemporaryDirectory() as folder, patch.object(data, "ROOT", Path(folder)):
+            for name in ("watchlists.json", "series-tracks.json"):
+                path = Path(folder) / name
+                path.touch()
+                data.backup_path(path).touch()
+            other = Path(folder) / "profiles" / "other" / "series-tracks.json"
+            other.parent.mkdir(parents=True)
+            other.touch()
+            data.delete_profile({"folder": ""})
+            self.assertTrue(other.is_file())
+            self.assertEqual(list(Path(folder).glob("*.json*")), [])

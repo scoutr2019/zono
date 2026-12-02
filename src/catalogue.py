@@ -449,7 +449,8 @@ def copy_provider(source_profile, target_profile):
 def delete_profile(profile):
     folder = profile_folder(profile)
     if folder == ROOT:
-        for name in ("library.json", "activity.json", "preferences.json", "downloads.json"):
+        for name in ("library.json", "activity.json", "preferences.json", "downloads.json",
+                     "watchlists.json", "series-tracks.json"):
             (ROOT / name).unlink(missing_ok=True)
             backup_path(ROOT / name).unlink(missing_ok=True)
     else:
