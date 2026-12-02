@@ -2540,7 +2540,8 @@ class Zono:
             favorite = item["id"] in self.favorites
             actions = []
             if not canvas.detail:
-                actions.append(("info", T("Meer info"), lambda: self.show_detail(item)))
+                info = self.show_quick_info if item["kind"] in ("movie", "series") else self.show_detail
+                actions.append(("info", T("Meer info"), lambda: info(item)))
             actions.append(("heart_fill" if favorite else "heart", T("Favoriet"), lambda: self.hero_favorite(canvas, item)))
             if canvas.detail and item.get("trailer"):
                 actions.append(("trailer", "Trailer", lambda: self.open_trailer(item)))
@@ -2613,6 +2614,54 @@ class Zono:
             ui.bind_click(box, command)
 
     # ------------------------------------------------------------ detail
+
+    def show_quick_info(self, item):
+        """Show available metadata without leaving the current page or loading other cards."""
+        panel = self.sheet(510, 420)
+        block = tk.Frame(panel, bg=SIDE, padx=S(24), pady=S(22))
+        block.pack(fill="both", expand=True)
+        label(block, T("Meer info"), 10, MUTED, SIDE).pack(anchor="w", pady=(0, S(7)))
+        label(block, item["title"], 19, TEXT, SIDE, True, wraplength=S(390), justify="left").pack(anchor="w")
+        facts = label(block, "", 10, MUTED, SIDE, wraplength=S(445), justify="left")
+        facts.pack(anchor="w", pady=(S(7), S(10)))
+        plot = label(block, "", 11, TEXT, SIDE, wraplength=S(445), justify="left")
+        plot.pack(anchor="w")
+        cast = label(block, "", 10, MUTED, SIDE, wraplength=S(445), justify="left")
+        cast.pack(anchor="w", pady=(S(10), 0))
+
+        def full_details():
+            panel.close()
+            self.show_detail(item)
+        Pill(block, T("Alle details"), full_details, kind="ghost", h=38).pack(anchor="w", pady=(S(16), 0))
+
+        extra = self.tmdb_cache.get(item["id"], {})
+        item_plot = item.get("plot") or item.get("description") or extra.get("overview")
+        source = self.source
+
+        def draw(info, loading=False):
+            if not panel.winfo_exists():
+                return
+            fields = {
+                "year": tmdb.year_of(item.get("raw_title") or item["title"], item.get("year", "")),
+                "genre": item.get("genre") or ", ".join(extra.get("genres") or []),
+                "duration": item.get("duration"),
+                "rating": score(item),
+                "plot": item_plot,
+            }
+            fields.update((key, value) for key, value in info.items() if value)
+            synopsis = summarize(fields)
+            metadata = synopsis["meta"] or item.get("meta")
+            facts.configure(text="  ·  ".join(filter(None, (KIND_LABEL.get(item["kind"]), metadata))))
+            plot.configure(text=synopsis["plot"] or (T("Details laden…") if loading else T("Geen beschrijving beschikbaar.")))
+            names = str(info.get("cast") or "").strip()
+            cast.configure(text=f"{T('Cast')}: {names[:175]}" if names else "")
+
+        fetch = bool(item.get("sid") and source)
+        draw({}, loading=fetch)
+        if fetch:
+            future = self.run(lambda: data.details(source, item), lambda result: draw(result[0]),
+                              lambda _: draw({}), executor=self.info_workers)
+            panel.bind("<Destroy>", lambda event: future.cancel() if event.widget is panel else None, add="+")
 
     def show_detail(self, item):
         self.detail_item = item
@@ -3603,6 +3652,7 @@ class Zono:
         rail.hscroll = True
         rail.pack(fill="x")
         rail.cards, rail.right, rail.bottom = [], 0, 0
+        rail.button_id, rail.keep = 0, []
         shown = list(enumerate(entries[:20], 1))
 
         def add(start):
@@ -3651,6 +3701,9 @@ class Zono:
         art.photos = (first, first)
         art.hovered = False
         art.pack(anchor="w")
+        if item["kind"] in ("movie", "series"):
+            info = Pill(tile, "", lambda: self.show_quick_info(item), icon="info", kind="glass", h=28)
+            info.place(relx=1, x=-S(6), y=S(6), anchor="ne")
         title = label(tile, elide(item["title"], 10, w, True), 10, TEXT, BG, True, cursor="hand2")
         title.pack(anchor="w", pady=(S(9), 0), padx=(offset, 0))
         sub = label(tile, elide(self.card_subtitle(item, watched, ratio), 9, w), 9, MUTED)
@@ -3712,6 +3765,9 @@ class Zono:
                                anchor="nw", font=(FONT, 9))
         picture.right = x + first.width()
         picture.bottom = top + ui.tk_font(9).metrics("linespace") + S(2)
+        if item["kind"] in ("movie", "series"):
+            self.canvas_button(rail, picture.right - S(6), S(6), lambda: self.show_quick_info(item),
+                               anchor="ne", group="quick-info", icon="info", h=28)
 
         def set_now(rows):
             current = current_program(rows)
