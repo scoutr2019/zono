@@ -212,31 +212,37 @@ class Smoke(unittest.TestCase):
         self.assert_clean("scrolling")
 
     def test_7a_show_more_adds_to_the_page(self):
-        """'Meer tonen' adds the next films below the ones on screen: no rebuilt (black) page, same place."""
         z = self.zono
-        z.select("movie")
-        self.pump(1.2)
-        page = z.content
-        grid = [w for w in page.winfo_children() for w in w.winfo_children() if isinstance(w, self.app.tk.Frame)]
+        for tab in ("movie", "series"):
+            with self.subTest(tab=tab):
+                z.select(tab)
+                self.pump(0.7)
+                page = z.content
+                grid = [w for block in page.winfo_children() for w in block.winfo_children()
+                        if isinstance(w, self.app.tk.Frame)]
+                button = next(w for block in page.winfo_children() for w in block.winfo_children()
+                              if isinstance(w, self.app.Pill) and w.opts["text"].startswith("Meer tonen"))
 
-        def cards():
-            return sum(len(frame.grid_slaves()) for frame in grid if frame.winfo_exists())
-        before = cards()
-        self.assertEqual(before, 30)
-        self.assertIsNotNone(z.grow_page)
-        z.canvas.yview_moveto(0.3)
-        self.pump(0.2)
-        top = z.canvas.yview()[0]
-        z.grow_page()
-        self.pump(1.0)
-        self.assertIs(z.content, page, "the page itself stays (it was rebuilt before)")
-        self.assertEqual(cards(), 60)
-        self.assertLessEqual(z.canvas.yview()[0], top, "the view does not jump down")
-        # near the end of the page the next ones come by themselves
-        z.canvas.yview_moveto(1.0)
-        self.pump(1.2)
-        self.assertGreater(cards(), 60)
-        self.assert_clean("show more")
+                def cards(frames=grid):
+                    return sum(len(frame.grid_slaves()) for frame in frames if frame.winfo_exists())
+
+                self.assertEqual(button.pack_info()["anchor"], "center")
+                self.assertEqual(cards(), self.app.CATALOGUE_PAGE_SIZE)
+                self.assertIsNone(z.grow_page)
+                z.canvas.yview_moveto(1.0)
+                for _ in range(10):
+                    z.canvas.event_generate("<MouseWheel>", delta=-240)
+                    self.pump(0.025)
+                self.pump(0.4)
+                self.assertEqual(cards(), self.app.CATALOGUE_PAGE_SIZE, "scrolling must not load posters")
+                top = z.canvas.canvasy(0)
+                button.fire()
+                button.fire()
+                self.pump(0.7)
+                self.assertIs(z.content, page)
+                self.assertEqual(cards(), 2 * self.app.CATALOGUE_PAGE_SIZE)
+                self.assertAlmostEqual(z.canvas.canvasy(0), top, delta=2)
+                self.assert_clean(f"manual {tab} pagination")
 
     def test_7b_scrolling_glides_and_stops(self):
         """Scrolling moves by the pixel (a 24 px step made it jump) and the animation ends on its target."""
@@ -261,6 +267,42 @@ class Smoke(unittest.TestCase):
         def count(widget):
             return 1 + sum(count(child) for child in widget.winfo_children())
         self.assertLess(count(z.content), 200)
+
+    def test_7d_measure_catalogue(self):
+        z = self.zono
+        run_step = z.scroll_step
+        stamps = []
+
+        def observed():
+            stamps.append(time.perf_counter())
+            run_step()
+
+        z.scroll_step = observed
+        try:
+            for tab in ("movie", "series"):
+                for _ in range(3):
+                    opened = time.perf_counter()
+                    z.select(tab)
+                    self.root.update()
+                    while z.deferred or z.defer_job:
+                        self.root.update()
+                        time.sleep(.001)
+                    opened_ms = (time.perf_counter() - opened) * 1000
+                    stamps.clear()
+                    for _ in range(65):
+                        z.canvas.event_generate("<MouseWheel>", delta=-240)
+                        until = time.perf_counter() + .018
+                        while time.perf_counter() < until:
+                            self.root.update()
+                            time.sleep(.001)
+                    gaps = sorted((b - a) * 1000 for a, b in zip(stamps, stamps[1:]))
+                    self.assertGreater(len(gaps), 15)
+                    print(f"CATALOGUE_PAGE {tab} open_ms={opened_ms:.1f} "
+                          f"p95_ms={gaps[int(len(gaps)*.95)]:.1f} max_ms={gaps[-1]:.1f} "
+                          f"loaded={z.limit}", flush=True)
+                    self.pump(.55)
+        finally:
+            del z.scroll_step
 
     def test_8b_updates_button(self):
         """Sidebar button under Settings: shows it is searching, and opens the restart panel when an update is ready."""

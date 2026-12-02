@@ -91,6 +91,7 @@ SIDEBAR_W = 236
 CARD = (156, 234)
 WIDE = (232, 130)
 GUIDE_TTL = 900
+CATALOGUE_PAGE_SIZE = 24
 KIDS_WORDS = ("adult", "xxx", "18+", "+18", "porn", "erotic", "erotik", "sex", "playboy", "hustler", "nsfw",
               "brazzers", "redlight", "for adults", "volwassen", "hot girls")
 
@@ -1514,7 +1515,8 @@ class Zono:
         if self.search_job:
             self.root.after_cancel(self.search_job)
             self.search_job = None
-        self.limit = 30
+        manual_catalogue = self.tab in ("movie", "series") and not self.query.get().strip()
+        self.limit = CATALOGUE_PAGE_SIZE if manual_catalogue else 30
         self.render()
         self.canvas.yview_moveto(0)
 
@@ -1599,7 +1601,8 @@ class Zono:
         count_text = T('{} films in je bibliotheek') if self.tab == "movie" else T('{} series in je bibliotheek')
         self.page_header(TABS[self.tab], count_text.format(number(len(pool))))
         self.category_chips(pool)
-        self.section(None, [i for i in pool if self.in_category(i)], grid=True)
+        entries = pool if self.category is None else [i for i in pool if self.in_category(i)]
+        self.section(None, entries, grid=True, manual_grid=True)
 
     def page_header(self, title, subtitle=None, parent=None):
         head = tk.Frame(parent or self.content, bg=BG)
@@ -3520,7 +3523,8 @@ class Zono:
 
     # ------------------------------------------------------------ rows of cards
 
-    def section(self, title, entries, grid=False, more=None, padx=44, empty=None, ranked=False, on_card=None, parent=None):
+    def section(self, title, entries, grid=False, more=None, padx=44, empty=None, ranked=False, on_card=None, parent=None,
+                *, manual_grid=False):
         if not entries and not grid:
             return
         block = tk.Frame(parent or self.content, bg=BG)
@@ -3552,6 +3556,7 @@ class Zono:
             cards.pack(anchor="w")
             chunk = columns * 2
             shown = [0]  # cards built so far (or on their way)
+            built = [0]
 
             def build(start, end):
                 if not cards.winfo_exists():
@@ -3559,8 +3564,9 @@ class Zono:
                 for index in range(start, min(start + chunk, end)):
                     self.card(cards, entries[index], landscape, entries).grid(
                         row=index // columns, column=index % columns, padx=(0, gap), pady=(0, S(26)), sticky="nw")
-                if start + chunk < end:
-                    self.defer(lambda: build(start + chunk, end))
+                built[0] = min(start + chunk, end)
+                if built[0] < end:
+                    self.defer(lambda: build(built[0], end))
 
             def show_until(end):
                 end = min(end, len(entries))
@@ -3574,7 +3580,9 @@ class Zono:
                 def show_more():
                     # the next cards join the ones on screen: the page is not rebuilt (that showed a black page
                     # for a moment and lost your place)
-                    self.limit += 30
+                    if manual_grid and built[0] < shown[0]:
+                        return  # do not queue another batch during a rapid double-click
+                    self.limit += CATALOGUE_PAGE_SIZE if manual_grid else 30
                     show_until(self.limit)
                     left = len(entries) - shown[0]
                     if left <= 0:
@@ -3584,8 +3592,9 @@ class Zono:
                         more.update_pill(text=T('Meer tonen  ·  nog {}').format(number(left)))
                 more = Pill(block, T('Meer tonen  ·  nog {}').format(number(len(entries) - self.limit)), show_more,
                             kind="ghost")
-                more.pack(side="bottom", anchor="w")
-                self.grow_page = show_more  # also by itself when you scroll near the end (see near_the_end)
+                more.pack(side="bottom", anchor="center" if manual_grid else "w")
+                if not manual_grid:
+                    self.grow_page = show_more  # search and other grids still load near the end
             return
         # The whole row is one canvas with the cards drawn on it, not 4 widgets per card: a page of rows has a
         # few dozen widgets instead of hundreds, and Tk scrolls that much more smoothly (on Windows above all).
