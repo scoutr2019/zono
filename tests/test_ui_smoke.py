@@ -194,6 +194,8 @@ class Smoke(unittest.TestCase):
         self.assert_clean("catalogue filters")
 
     def test_3a3_watchlists_from_poster_to_saved_list(self):
+        from unittest.mock import patch
+
         z, app = self.zono, self.app
         path = self.data.STATE.with_name("watchlists.json")
         initial = z.watchlists
@@ -207,7 +209,7 @@ class Smoke(unittest.TestCase):
             self.pump(0.35)
 
         def name(value):
-            field = next(w for w in app.ui.descendants(z.main) if isinstance(w, tk.Entry)
+            field = next(w for w in app.ui.descendants(z.main) if type(w) is tk.Entry
                          and w is not z.search and w.winfo_ismapped())
             field.delete(0, "end")
             field.insert(0, value)
@@ -244,7 +246,10 @@ class Smoke(unittest.TestCase):
             z.select("watchlists")
             self.pump(0.4)
             self.assertEqual(z.watchlist_index[series_key]["kind"], "series")
-            self.assert_clean("watchlist create, rename, add and remove")
+            with patch.object(app.messagebox, "askyesno", return_value=True):
+                click("Verwijderen", parent=z.content)
+            self.assertEqual(z.watchlists, {})
+            self.assert_clean("watchlist create, rename, add, remove and delete")
         finally:
             if z.sheet_close:
                 z.sheet_close()
