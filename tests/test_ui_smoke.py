@@ -302,6 +302,75 @@ class Smoke(unittest.TestCase):
         self.pump(0.5)
         self.assert_clean("player")
 
+    def test_4a_series_track_choices_follow_the_next_episode(self):
+        from unittest.mock import patch
+
+        class EpisodePlayer(fakes.FakePlayer):
+            def open(self, url, options=()):
+                self.base = 30 if url.endswith("/12.mp4") else 10
+                self.selected = {"audio": self.base, "subtitles": self.base + 2}
+
+            def tracks(self, kind):
+                if kind == "audio":
+                    return [(self.base, "Nederlands"), (self.base + 1, "English")]
+                return [(-1, "Disable"), (self.base + 2, "Nederlands")]
+
+            def current_track(self, kind):
+                return self.selected[kind]
+
+            def set_track(self, kind, track):
+                self.selected[kind] = track
+
+        z, app = self.zono, self.app
+        _, episodes = fakes.details(None, {"id": "series-test", "kind": "series"})
+        episodes = [dict(episode, series="Series test", series_sid="test") for episode in episodes]
+        old = z.series_track_choices
+        z.series_track_choices = {}
+        z.stop_playback()
+        old_engine, z.engine = z.engine, None
+        path = self.data.STATE.with_name("series-tracks.json")
+        old_contents = path.read_bytes() if path.exists() else None
+        try:
+            with patch.object(app, "Player", EpisodePlayer):
+                z.open_player(episodes[0], episodes)
+                self.pump(0.5)
+
+                def choose(label):
+                    event = type("Event", (), {"keysym": "s", "char": "s", "widget": self.root, "state": 0})()
+                    if not any(w.winfo_ismapped() and str(w.cget("text")) == app.T("Ondertitels en audio")
+                               for w in app.ui.descendants(z.player_view) if isinstance(w, tk.Label)):
+                        z.player_keys(event)
+                        self.pump(0.2)
+                    row = next(w for w in app.ui.descendants(z.player_view)
+                               if isinstance(w, tk.Label) and w.winfo_ismapped() and str(w.cget("text")) == label)
+                    row.event_generate("<ButtonRelease-1>")
+                    self.pump(0.6)
+
+                choose("English")
+                choose(app.T("Uit"))
+                key = app.series_tracks.series_key(z.source, episodes[0])
+                z.series_track_choices = app.series_tracks.normalize(json.loads(path.read_text(encoding="utf-8")))
+                self.assertEqual(z.series_track_choices[key]["subtitles"], app.series_tracks.OFF)
+                z.open_player(episodes[1], episodes)
+                self.pump(1.3)
+                self.assertEqual(z.engine.current_track("audio"), 31)
+                self.assertEqual(z.engine.current_track("subtitles"), -1)
+                z.open_player(dict(episodes[2], series_sid="other"), episodes)
+                self.pump(0.9)
+                self.assertEqual(z.engine.current_track("audio"), 10)
+                self.assertEqual(z.engine.current_track("subtitles"), 12)
+                self.assert_clean("series track preferences")
+        finally:
+            z.stop_playback()
+            if z.engine:
+                z.engine.close()
+            z.engine = old_engine
+            z.series_track_choices = old
+            if old_contents is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_bytes(old_contents)
+
     def test_4b_escape_from_full_screen_after_controls_hid(self):
         """Bug from a user (2.2.1): Esc in full screen, after the controls had hidden themselves, crashed with
         'window isn't packed'."""

@@ -386,21 +386,21 @@ class Pill(tk.Label):
                          align=align, radius=radius, weight=weight, padx=padx)
         self.redraw()
         if command:
-            self.bind("<Enter>", lambda _: self._hover(True), add="+")
-            self.bind("<Leave>", lambda _: self._hover(False), add="+")
-            self.bind("<FocusIn>", lambda _: self._hover(True), add="+")
-            self.bind("<FocusOut>", lambda _: self._hover(False), add="+")
+            self.bind("<Enter>", lambda _=None: self._hover(True), add="+")
+            self.bind("<Leave>", lambda _=None: self._hover(False), add="+")
+            self.bind("<FocusIn>", lambda _=None: self._hover(True), add="+")
+            self.bind("<FocusOut>", lambda _=None: self._hover(False), add="+")
             self.bind("<ButtonRelease-1>", self._click)
-            self.bind("<Return>", lambda _: self.fire())
-            self.bind("<space>", lambda _: self.fire())
+            self.bind("<Return>", lambda event=None: self.fire() if event is not None else None)
+            self.bind("<space>", lambda event=None: self.fire() if event is not None else None)
 
     def _hover(self, flag):
         if self.winfo_exists():
             self.hover = flag
             self.redraw()
 
-    def _click(self, event):
-        if 0 <= event.x < self.winfo_width() and 0 <= event.y < self.winfo_height():
+    def _click(self, event=None):
+        if event is not None and 0 <= event.x < self.winfo_width() and 0 <= event.y < self.winfo_height():
             self.fire()
 
     def fire(self):

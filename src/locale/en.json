@@ -659,5 +659,6 @@
  "Kijklijst": "Watchlist",
  "Uit lijst halen": "Remove from list",
  "Aan lijst toevoegen": "Add to list",
- "Deze kijklijst is vol.": "This watchlist is full."
+ "Deze kijklijst is vol.": "This watchlist is full.",
+ "De spoorkeuze kon niet worden bewaard.": "The track preference could not be saved."
 }
