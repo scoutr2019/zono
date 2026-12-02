@@ -327,6 +327,7 @@ class Smoke(unittest.TestCase):
         old = z.series_track_choices
         z.series_track_choices = {}
         z.stop_playback()
+        old_engine, z.engine = z.engine, None
         path = self.data.STATE.with_name("series-tracks.json")
         old_contents = path.read_bytes() if path.exists() else None
         try:
@@ -361,6 +362,9 @@ class Smoke(unittest.TestCase):
                 self.assert_clean("series track preferences")
         finally:
             z.stop_playback()
+            if z.engine:
+                z.engine.close()
+            z.engine = old_engine
             z.series_track_choices = old
             if old_contents is None:
                 path.unlink(missing_ok=True)
