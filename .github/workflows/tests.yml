@@ -85,3 +85,43 @@ jobs:
           python tools/prove_windows_release.py stage/base/Zono-Setup.exe stage/candidate/Zono-Setup.exe stage/Zono.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Get-FileHash stage/Zono.exe, stage/Zono-Setup.zip | Format-List
+
+  startup-compare-build:
+    if: github.head_ref == 'perf/windows-startup-title-cleaning' || github.ref_name == 'perf/windows-startup-title-cleaning'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Repack the comparison executable
+        run: |
+          set -eux
+          pip install -r requirements.txt pefile
+          mkdir stage
+          curl -fsSL --retry 2 https://github.com/scoutr2019/zono/releases/download/v2.5.0/Zono.exe -o stage/baseline.exe
+          echo '5be9428d7f229d35ebee752ccb6805b45aff8a13021deb7a3c952b28ad09ba48  stage/baseline.exe' | sha256sum -c -
+          python tools/build_exe.py --base stage/baseline.exe --old-version 2.5.0 --version 2.5.0 --out stage/candidate.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zono-startup-comparison
+          path: stage/*.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  startup-compare-windows:
+    needs: startup-compare-build
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: zono-startup-comparison
+          path: stage
+      - name: Compare alternating baseline and candidate launches on this runner
+        run: python tools/measure_windows_startup.py stage/baseline.exe stage/candidate.exe
