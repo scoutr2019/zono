@@ -3564,9 +3564,10 @@ class Zono:
                 for index in range(start, min(start + chunk, end)):
                     self.card(cards, entries[index], landscape, entries).grid(
                         row=index // columns, column=index % columns, padx=(0, gap), pady=(0, S(26)), sticky="nw")
-                built[0] = min(start + chunk, end)
-                if built[0] < end:
-                    self.defer(lambda: build(built[0], end))
+                stop = min(start + chunk, end)
+                built[0] = stop
+                if stop < end:
+                    self.defer(lambda: build(stop, end))
 
             def show_until(end):
                 end = min(end, len(entries))
