@@ -1,5 +1,9 @@
 # Wijzigingen
 
+## 2.5.0
+- Films en Series beginnen met 24 titels. Met de knop ‘Meer tonen’ onderaan laad je telkens 24 extra titels; scrollen laadt geen nieuwe kaarten meer.
+- Film- en serielijsten openen sneller en doen minder werk tijdens het scrollen.
+
 ## 2.4.9
 - Het kleine live-tv-beeld kan nu pauzeren en hervatten zonder naar groot scherm te gaan. Dubbelklikken opent nog steeds groot scherm.
 
