@@ -51,6 +51,7 @@ import telemetry
 import updater
 import vod_filters
 import watchlists
+import series_tracks
 from i18n import T
 
 VERSION = "2.5.0"
@@ -377,6 +378,7 @@ class Zono:
         self.state = {}
         self.source = None
         self.preferences = {}
+        self.series_track_choices = {}
         self.set_library([])
         self.favorites, self.progress, self.downloaded = {}, {}, []
         self.sync_state, self.sync_job, self.sync_busy, self.sync_again = {}, None, False, False
@@ -553,6 +555,8 @@ class Zono:
         self.state = state
         self.source = state.get("source")
         self.preferences = data.read_json(data.STATE.with_name("preferences.json"), {})
+        self.series_track_choices = series_tracks.normalize(
+            data.read_json(data.STATE.with_name("series-tracks.json"), {}))
         self.volume = int(self.preferences.get("volume", 75))
         self.favorites = state.get("favorites", {})
         try:
@@ -6372,6 +6376,9 @@ class Zono:
             "await_buffer": monotonic() if waiting else None, "direct_url": url,
             "intro": bool(item.get("series")) and self.preferences.get("intro_button", True),
         }
+        if not live and (item.get("series") or item.get("series_sid")):
+            self.session["series_tracks"] = series_tracks.Playback()
+            self.arm_series_tracks(self.session)
         self.apply_volume()
         self.autoplayed = True
         if live:
@@ -6384,6 +6391,44 @@ class Zono:
             self.tick_job = self.root.after(400, self.session_tick)
         self.queue_place()
         return True
+
+    def arm_series_tracks(self, session, reopened=False):
+        playback = session.get("series_tracks")
+        if playback is not None:
+            if reopened:
+                playback = session["series_tracks"] = series_tracks.Playback()
+            key = series_tracks.series_key(self.source, session["item"])
+            playback.arm(self.series_track_choices.get(key, {}))
+
+    def choose_playback_track(self, kind, track_id, on_result):
+        engine, session = self.engine, self.session
+        if not engine or not session:
+            return
+        playback = session.get("series_tracks")
+        token = playback.choose(kind) if playback is not None else None
+        tracks = engine.tracks(kind) if playback is not None else []
+        engine.set_track(kind, track_id)
+
+        def confirm():
+            if self.session is not session or self.engine is not engine:
+                return
+            if playback is not None and (session.get("series_tracks") is not playback or playback.manual[kind] is not token):
+                return
+            succeeded = engine.current_track(kind) == track_id
+            key = series_tracks.series_key(self.source, session["item"]) if playback is not None else None
+            if succeeded and key and not (kind == "subtitles" and playback.external_subtitle and track_id >= 0):
+                value = series_tracks.identify(kind, tracks, track_id)
+                updated = series_tracks.remember(self.series_track_choices, key, kind, value)
+                if updated != self.series_track_choices:
+                    try:
+                        data.write_json(data.STATE.with_name("series-tracks.json"), updated)
+                    except OSError:
+                        self.toast(T("De spoorkeuze kon niet worden bewaard."), "close")
+                    else:
+                        self.series_track_choices = updated
+            on_result(succeeded)
+
+        self.root.after(400, confirm)
 
     def play_options(self):
         buffer = int(self.preferences.get("buffer_ms", 3000) or 3000)
@@ -6429,6 +6474,7 @@ class Zono:
             # failed=True leaves the UI stuck on "reconnecting" indefinitely.
             self.schedule_reconnect(session)
             return
+        self.arm_series_tracks(session, reopened=True)
         session.update(failed=False, ended=False, state=None, reconnecting=False)
         session.pop("playing_since", None)
 
@@ -6754,6 +6800,8 @@ class Zono:
                 except (OSError, ValueError):
                     pass
         if state == 3:
+            if playback := session.get("series_tracks"):
+                playback.apply(engine)
             if session["resume"] and engine.media_player_get_length(engine.player) > 0:
                 engine.media_player_set_time(engine.player, int(session["resume"] * 1000))
                 session["resume"] = 0
@@ -6824,6 +6872,7 @@ class Zono:
             return
         if moment and moment > 0:
             session["resume"] = moment / 1000
+        self.arm_series_tracks(session, reopened=True)
         session.update(state=None, ended=False, failed=False)
         self.apply_volume()
 
@@ -7148,6 +7197,11 @@ class Zono:
                                  and r.get("group") == item.get("group")), -1)
             if position < 0:
                 return
+            if not item.get("series_sid"):
+                session["item"] = dict(item, series_sid=sid)
+                if "series_tracks" not in session:
+                    session["series_tracks"] = series_tracks.Playback()
+                self.arm_series_tracks(session)
             session.update(playlist=rows, position=position,
                            previous=rows[position - 1] if position > 0 else None,
                            next=rows[position + 1] if position < len(rows) - 1 else None)
@@ -7423,17 +7477,18 @@ class Zono:
             note = {"text": ""}
 
             def choose(kind, track_id):
-                engine = self.engine
-                if not engine:
-                    return
-                engine.set_track(kind, track_id)
-
-                def check():
-                    if body.winfo_exists() and engine is self.engine:
-                        note["text"] = "" if engine.current_track(kind) == track_id else \
-                            T("Dit spoor kon niet worden ingeschakeld. Probeer een ander spoor.")
+                def checked(succeeded):
+                    if body.winfo_exists():
+                        note["text"] = "" if succeeded else T("Dit spoor kon niet worden ingeschakeld. Probeer een ander spoor.")
                         fill(99)
-                body.after(400, check)
+                self.choose_playback_track(kind, track_id, checked)
+
+            def add_external(engine, path):
+                if not engine.add_subtitle(path):
+                    return False
+                if self.session and (playback := self.session.get("series_tracks")):
+                    playback.add_external()
+                return True
 
             def load_file():
                 engine = self.engine
@@ -7444,7 +7499,7 @@ class Zono:
                                                                (T("Alle bestanden"), "*.*")])
                 if not chosen:
                     return
-                if engine.add_subtitle(chosen):
+                if add_external(engine, chosen):
                     note["text"] = ""
                     self.toast(T("Ondertitels geladen"), "cc")
                     body.after(800, lambda: fill(99))
@@ -7501,10 +7556,14 @@ class Zono:
                 online.update(busy=True, status=T("Downloaden…"))
                 fill(99)
 
+                session = self.session
+
                 def loaded(path):
+                    if self.session is not session or not body.winfo_exists():
+                        return
                     online.update(busy=False, status="")
                     engine = self.engine
-                    if engine and engine.add_subtitle(str(path)):
+                    if engine and add_external(engine, str(path)):
                         self.toast(T("Ondertitels geladen"), "cc")
                         body.after(800, lambda: fill(99))
                     else:
