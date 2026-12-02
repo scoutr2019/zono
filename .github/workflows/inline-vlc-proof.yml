@@ -1,0 +1,38 @@
+name: Real VLC inline Live TV proof
+on:
+  push:
+    branches: [fix/inline-live-tv-play-pause]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  real-vlc:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install runtime dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Download and verify official portable VLC
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://download.videolan.org/pub/videolan/vlc/3.0.21/win64/vlc-3.0.21-win64.zip'
+          $archive = Join-Path $env:RUNNER_TEMP 'vlc-3.0.21-win64.zip'
+          $destination = Join-Path $env:RUNNER_TEMP 'vlc-3.0.21-extracted'
+          Invoke-WebRequest -Uri $url -OutFile $archive -TimeoutSec 120
+          $expected = 'A0B7EC02B50ADF6417EED014FB8DF50AF39690505A4225B85B3DC2ED17D14843'
+          if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne $expected) {
+            throw 'VLC archive SHA-256 mismatch'
+          }
+          Expand-Archive -Path $archive -DestinationPath $destination
+          $dll = Get-ChildItem -Path $destination -Filter libvlc.dll -Recurse | Select-Object -First 1
+          if (-not $dll) { throw 'Official portable archive is missing libvlc.dll' }
+          Move-Item -Path $dll.DirectoryName -Destination 'src/video'
+      - name: Exercise playback, HWND and mouse input
+        run: python tools/prove_inline_live_vlc.py
