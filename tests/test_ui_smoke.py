@@ -282,6 +282,40 @@ class Smoke(unittest.TestCase):
             return 1 + sum(count(child) for child in widget.winfo_children())
         self.assertLess(count(z.content), 200)
 
+    def test_7d_measure_fast_catalogue_wheel(self):
+        """Measure the same Tk wheel path on both the 2.4.8 baseline and candidate."""
+        z = self.zono
+        original = z.scroll_step
+        stamps = []
+
+        def observed():
+            stamps.append(time.perf_counter())
+            original()
+
+        z.scroll_step = observed
+        try:
+            for tab in ("movie", "series"):
+                z.select(tab)
+                self.pump(0.5)
+                for _ in range(3):
+                    stamps.clear()
+                    z.canvas.yview_moveto(0)
+                    for index in range(65):
+                        z.canvas.event_generate("<MouseWheel>", delta=-240)
+                        deadline = time.perf_counter() + 0.018
+                        while time.perf_counter() < deadline:
+                            self.root.update()
+                            time.sleep(0.001)
+                    gaps = sorted((b - a) * 1000 for a, b in zip(stamps, stamps[1:]))
+                    self.assertGreater(len(gaps), 15)
+                    print(f"CATALOGUE_WHEEL {tab} frames={len(gaps)} p95_ms={gaps[int(len(gaps)*.95)]:.1f} "
+                          f"max_ms={gaps[-1]:.1f} loaded={z.limit}", flush=True)
+                    self.pump(0.55)
+                self.assertGreater(z.canvas.yview()[0], 0)
+                self.assertGreater(z.limit, 30)
+        finally:
+            del z.scroll_step
+
     def test_8b_updates_button(self):
         """Sidebar button under Settings: shows it is searching, and opens the restart panel when an update is ready."""
         z = self.zono
