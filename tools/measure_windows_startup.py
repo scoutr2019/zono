@@ -48,10 +48,11 @@ def measure(root, count, label):
     user32.FindWindowW.restype = wintypes.HWND
     user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
     user32.PostMessageW.restype = wintypes.BOOL
+    title = "Zono  ·  Benchmark"
     flag = root / "running.flag"
     trace = root / "start.log"
     trace.unlink(missing_ok=True)
-    if flag.exists() or user32.FindWindowW(None, "Zono"):
+    if flag.exists() or user32.FindWindowW(None, title):
         raise RuntimeError("The previous launch did not close cleanly")
 
     def ready():
@@ -67,14 +68,14 @@ def measure(root, count, label):
         log = trace.read_text(encoding="utf-8", errors="replace")
         if f"bibliotheek gelezen: {count} titels" not in log:
             raise RuntimeError(f"Synthetic catalogue did not load: {log}")
-        hwnd = until(lambda: user32.FindWindowW(None, "Zono"), 8, "Zono window not found")
+        print(f"STARTUP_BASELINE {label} titles={count} ready_ms={elapsed:.1f}", flush=True)
+        hwnd = until(lambda: user32.FindWindowW(None, title), 8, "Zono window not found")
         if not user32.PostMessageW(hwnd, 0x0010, 0, 0):
             raise OSError("Could not request graceful close")
-        until(lambda: not flag.exists() and not user32.FindWindowW(None, "Zono"), 12,
+        until(lambda: not flag.exists() and not user32.FindWindowW(None, title), 12,
               "Zono did not close cleanly")
         # Give the closing process time to write health.json and release the app mutex.
         time.sleep(.65)
-        print(f"STARTUP_BASELINE {label} titles={count} ready_ms={elapsed:.1f}", flush=True)
         return elapsed
     finally:
         if launcher.poll() is None:
