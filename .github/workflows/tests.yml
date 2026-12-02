@@ -85,3 +85,35 @@ jobs:
           python tools/prove_windows_release.py stage/base/Zono-Setup.exe stage/candidate/Zono-Setup.exe stage/Zono.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Get-FileHash stage/Zono.exe, stage/Zono-Setup.zip | Format-List
+
+  windows-vlc-stream-recovery:
+    if: github.head_ref == 'test/windows-vlc-stream-recovery' || github.ref_name == 'test/windows-vlc-stream-recovery'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install runtime dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Set up FFmpeg and verified VLC
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --yes --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          $url = 'https://download.videolan.org/pub/videolan/vlc/3.0.21/win64/vlc-3.0.21-win64.zip'
+          $archive = Join-Path $env:RUNNER_TEMP 'vlc-3.0.21-win64.zip'
+          $destination = Join-Path $env:RUNNER_TEMP 'vlc-3.0.21-extracted'
+          Invoke-WebRequest -Uri $url -OutFile $archive -TimeoutSec 120
+          $expected = 'A0B7EC02B50ADF6417EED014FB8DF50AF39690505A4225B85B3DC2ED17D14843'
+          if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne $expected) { throw 'VLC archive SHA-256 mismatch' }
+          Expand-Archive -Path $archive -DestinationPath $destination
+          $dll = Get-ChildItem -Path $destination -Filter libvlc.dll -Recurse | Select-Object -First 1
+          if (-not $dll) { throw 'Official portable archive is missing libvlc.dll' }
+          Move-Item -Path $dll.DirectoryName -Destination 'src/video'
+      - name: Cut and restore a localhost stream in real VLC
+        run: python tools/prove_windows_stream_recovery.py
