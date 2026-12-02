@@ -17,7 +17,10 @@ def generate(folder, languages, name):
                     "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=44100", "-i", str(subs),
                     "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:s",
                     "-metadata:s:a:0", f"language={languages[0]}", "-metadata:s:a:1", f"language={languages[1]}",
-                    "-metadata:s:s:0", "language=nld", "-c:v", "mpeg2video", "-c:a", "mp2", "-c:s", "srt",
+                    "-metadata:s:s:0", "language=nld",
+                    "-disposition:a:0", "default" if languages[0] == "nld" else "0",
+                    "-disposition:a:1", "default" if languages[1] == "nld" else "0",
+                    "-disposition:s:0", "0", "-c:v", "mpeg2video", "-c:a", "mp2", "-c:s", "srt",
                     "-t", "125", str(clip)], check=True, timeout=60)
     return clip
 
@@ -72,6 +75,8 @@ def proof(folder):
             return real_card(parent, item, *args, **kwargs)
 
         z.card = observed
+        more_prefix = T("Meer tonen  ·  nog {}").split("{}", 1)[0].strip()
+        assert more_prefix, "Translated pagination label has no prefix"
         for tab in ("movie", "series"):
             built.clear()
             z.select(tab)
@@ -96,8 +101,10 @@ def proof(folder):
                     root.update()
                     beat()
                 assert len(built) == batch * 24, "Scrolling unexpectedly constructed more cards"
-                button = next(w for w in ui.descendants(z.content)
-                              if isinstance(w, ui.Pill) and w.opts["text"].startswith(T("Meer tonen")))
+                buttons = [w for w in ui.descendants(z.content)
+                           if isinstance(w, ui.Pill) and w.opts["text"].startswith(more_prefix)]
+                assert len(buttons) == 1, f"{tab}: expected one {more_prefix!r} button; found {len(buttons)}"
+                button = buttons[0]
                 z.canvas.yview_moveto(1)
                 root.update()
                 beat()
@@ -128,6 +135,8 @@ def proof(folder):
         pump(lambda: z.engine.media_player_get_state(z.engine.player) == 3 and
              len([track for track, _ in z.engine.tracks("audio") if track >= 0]) == 2, 15, "VLC did not expose audio")
         initial = z.engine.tracks("audio")
+        pump(lambda: any(track >= 0 for track, _ in z.engine.tracks("subtitles")),
+             5, "VLC did not expose the built-in subtitle")
         target = next((track for track, label in initial if "english" in label.casefold()), None)
         assert target is not None, f"Could not identify English in {initial!r}"
         confirmed = []
@@ -136,15 +145,23 @@ def proof(folder):
         assert confirmed == [True]
         identity = series_tracks.series_key(z.source, episodes[0])
         choice = z.series_track_choices[identity]["audio"]
+        embedded, = [track for track, _ in z.engine.tracks("subtitles") if track >= 0]
+        subtitle_confirmation = []
+        z.choose_playback_track("subtitles", embedded, subtitle_confirmation.append)
+        pump(lambda: subtitle_confirmation, 5, "VLC did not confirm enabling the built-in subtitle")
+        assert subtitle_confirmation == [True]
+        subtitle_choice = z.series_track_choices[identity]["subtitles"]
         print(f"PASS first episode audio tracks {initial!r}; selected {target}", flush=True)
 
         z.open_player(episodes[1], episodes)
         def restored():
             available = z.engine.tracks("audio")
             match = series_tracks.match("audio", available, choice)
-            return match is not None and match != target and z.engine.current_track("audio") == match
+            subtitle = series_tracks.match("subtitles", z.engine.tracks("subtitles"), subtitle_choice)
+            return (match is not None and match != target and z.engine.current_track("audio") == match
+                    and subtitle is not None and z.engine.current_track("subtitles") == subtitle)
 
-        pump(restored, 20, "VLC did not restore the same language with a different track ID")
+        pump(restored, 20, "VLC did not restore audio across changed track IDs and the built-in subtitle")
         print(f"PASS changed track IDs: {z.engine.tracks('audio')!r}; current {z.engine.current_track('audio')}", flush=True)
 
         start = z.engine.media_player_get_time(z.engine.player)
