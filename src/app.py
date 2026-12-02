@@ -54,7 +54,7 @@ import watchlists
 import series_tracks
 from i18n import T
 
-VERSION = "2.5.0"
+VERSION = "2.6.0"
 TABS = {"home": T("Ontdekken"), "live": T("Live TV"), "guide": T("TV-gids"), "movie": T("Films"), "series": T("Series"),
         "favorites": T("Favorieten"), "watchlists": T("Kijklijsten"), "downloads": T("Downloads"), "settings": T("Instellingen")}
 SAFE_MODE = False

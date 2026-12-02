@@ -1,5 +1,13 @@
 # Wijzigingen
 
+## 2.6.0
+- Tik op het info-icoontje om de beschikbare info bij een film of serie te zien, zonder je plaats te verliezen.
+- Filter films, series en zoekresultaten op jaar en ‘Nog niet gezien’.
+- Maak eigen kijklijsten per profiel en voeg titels toe via hun infofiche.
+- Zono onthoudt per serie herkenbare ingebouwde audio- en ondertitelsporen, ook ‘Uit’ voor ondertitels.
+- Herverbinden blijft niet meer hangen als de videospeler de stream niet meteen kan heropenen.
+- Minder werk bij het voorbereiden van grote bibliotheken tijdens de opstart.
+
 ## 2.5.0
 - Films en Series beginnen met 24 titels. Met de knop ‘Meer tonen’ onderaan laad je telkens 24 extra titels; scrollen laadt geen nieuwe kaarten meer.
 - Film- en serielijsten openen sneller en doen minder werk tijdens het scrollen.
