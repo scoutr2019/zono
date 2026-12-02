@@ -1,10 +1,11 @@
 """How Zono is doing, sent with the daily statistics: only counts, times and kinds of errors, never anything personal."""
+import importlib
 import json
 import shutil
 import sys
 import unittest
 
-import tests as helpers  # noqa: F401  (sets up the temporary app folder)
+importlib.import_module("tests")  # Sets up the temporary app folder.
 import health
 import telemetry
 from tests.test_telemetry import Capture
