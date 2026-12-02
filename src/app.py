@@ -43,6 +43,7 @@ import threading
 from ui import (BG, SIDE, PANEL, RAISED, LINE, TEXT, SOFT, MUTED, DIM, ACCENT, ACCENT_SOFT, LIVE_RED, FONT,
                 Pill, Slider, Switch, S, label, elide)
 import i18n
+import slot_controls
 import epg
 import netfix
 import subtitles
@@ -6001,6 +6002,16 @@ class Zono:
         self.stage = tk.Frame(self.root, bg="#000000", cursor="hand2")
         self.stage.bind("<Button-1>", self.stage_click)
         self.stage.bind("<Double-Button-1>", self.stage_double)
+        self.stage.bind("<ButtonRelease-1>", self.slot_video_release)
+        self.stage.bind("<Unmap>", lambda _: self.stop_slot_controls())
+        self.slot_poll = self.slot_click_job = self.slot_overlay = self.slot_button = None
+        self.slot_click_point = self.slot_click_session = self.slot_overlay_geometry = None
+        self.slot_overlay_shown = False
+        self.slot_press = slot_controls.SlotPress()
+        try:
+            self.slot_native = slot_controls.NativePointer()
+        except (AttributeError, OSError):
+            self.slot_native = None
         mini = tk.Frame(self.root, bg=SIDE, highlightthickness=1, highlightbackground=LINE, padx=S(10))
         self.mini = mini
         texts = tk.Frame(mini, bg=SIDE)
@@ -6675,6 +6686,8 @@ class Zono:
         self.place_job = None
         if not hasattr(self, "stage"):
             return
+        if not self.slot_controls_active():
+            self.stop_slot_controls()
         if (self.picker is not None and self.picker.winfo_exists()) or (self.sheet_close and not self.player_view) \
                 or self.trailer_view is not None or self.multiview is not None:
             self.stage.place_forget()
@@ -6705,7 +6718,10 @@ class Zono:
                     self.mini.place_forget()
                     self.stage.place(x=x, y=y, relx=0, rely=0, width=w, height=h, anchor="nw")
                     self.stage.lift()
+                    if self.slot_controls_active() and self.slot_poll is None:
+                        self.slot_poll = self.root.after(16, self.poll_slot_controls)
                     return
+        self.stop_slot_controls()
         width = S(384)
         height = int(width * 9 / 16)
         margin, bar = S(20), S(50)
@@ -6723,8 +6739,108 @@ class Zono:
     def stage_double(self, _=None):
         if self.stage_mode == "full" and self.player_full_toggle:
             self.player_full_toggle()
-        elif self.stage_mode == "slot":
+        elif self.stage_mode == "slot" and not self.slot_controls_active():
             self.expand_player(fullscreen=True)
+
+    def slot_controls_active(self):
+        return bool(self.stage_mode == "slot" and self.session and self.session["live"]
+                    and self.stage_target is not None and not self.picker and not self.sheet_close
+                    and self.trailer_view is None and self.multiview is None)
+
+    def slot_video_release(self, event):
+        # With Win32 VLC the native child can receive the event instead of Tk.
+        # Let the native pointer handle both windows, never count a click twice.
+        if self.slot_native is None and self.slot_controls_active():
+            self.slot_click_at((event.x_root, event.y_root))
+
+    def slot_click_at(self, point):
+        session = self.session
+        if not self.slot_controls_active():
+            return
+        previous = self.slot_click_point
+        delay, radius = (self.slot_native.double_ms, self.slot_native.double_dist) if self.slot_native else (500, (4, 4))
+        if self.slot_click_job is not None:
+            self.root.after_cancel(self.slot_click_job)
+            same_session = self.slot_click_session is session
+            self.slot_click_job = self.slot_click_point = self.slot_click_session = None
+            if same_session:
+                if previous is not None and all(abs(a - b) <= n for a, b, n in zip(point, previous, radius)):
+                    self.expand_player(fullscreen=True)
+                    return
+                self.toggle_pause()
+
+        def pause():
+            self.slot_click_job = self.slot_click_point = self.slot_click_session = None
+            if self.session is session and self.slot_controls_active():
+                self.toggle_pause()
+
+        self.slot_click_point, self.slot_click_session = point, session
+        self.slot_click_job = self.root.after(delay, pause)
+
+    def stop_slot_controls(self):
+        if self.slot_poll is not None:
+            self.root.after_cancel(self.slot_poll)
+            self.slot_poll = None
+        if self.slot_click_job is not None:
+            self.root.after_cancel(self.slot_click_job)
+            self.slot_click_job = self.slot_click_point = self.slot_click_session = None
+        if self.slot_overlay_shown:
+            self.slot_overlay.withdraw()
+            self.slot_overlay_shown = False
+        self.slot_press.down = self.slot_press.origin = None
+
+    def poll_slot_controls(self):
+        self.slot_poll = None
+        if not self.slot_controls_active() or not self.stage.winfo_ismapped():
+            self.stop_slot_controls()
+            return
+        if self.slot_native:
+            overlay = self.slot_overlay.winfo_id() if self.slot_overlay_shown else 0
+            down, over, point = self.slot_native.sample(self.stage.winfo_id(), overlay)
+            if self.slot_press.sample(down, over, point, self.slot_native.drag):
+                self.slot_click_at(point)
+                if not self.slot_controls_active():
+                    self.stop_slot_controls()
+                    return
+        else:
+            hit = self.root.winfo_containing(*self.stage.winfo_pointerxy())
+            over = hit is self.stage or (self.slot_overlay_shown and hit in (self.slot_overlay, self.slot_button))
+        if over:
+            self.show_slot_control()
+        elif self.slot_overlay_shown:
+            self.slot_overlay.withdraw()
+            self.slot_overlay_shown = False
+        self.slot_poll = self.root.after(16 if self.slot_native else 40, self.poll_slot_controls)
+
+    def show_slot_control(self):
+        """A separate non-activating popup stays above VLC's native child window."""
+        if self.slot_overlay is None:
+            self.slot_overlay = shell = tk.Toplevel(self.root, bg="#111116")
+            shell.withdraw()
+            shell.overrideredirect(True)
+            shell.transient(self.root)
+            shell.attributes("-alpha", 0.88)
+            self.slot_button = Pill(shell, "", kind="bare", icon="pause", bg="#111116", h=60, width=60)
+            self.slot_button.configure(cursor="hand2")
+            self.slot_button.pack(fill="both", expand=True)
+            self.slot_button.bind("<ButtonRelease-1>", self.slot_video_release)
+        shell = self.slot_overlay
+        state = self.session.get("view_state", self.session.get("state"))
+        icon = "pause" if state == 3 else "play"
+        if self.slot_button.opts["icon"] != icon:
+            self.slot_button.update_pill(icon=icon)
+        w, h = self.slot_button.winfo_reqwidth(), self.slot_button.winfo_reqheight()
+        x = self.stage.winfo_rootx() + (self.stage.winfo_width() - w) // 2
+        y = self.stage.winfo_rooty() + (self.stage.winfo_height() - h) // 2
+        geometry = f"{w}x{h}+{x}+{y}"
+        if self.slot_overlay_geometry != geometry:
+            shell.geometry(geometry)
+            self.slot_overlay_geometry = geometry
+        if not self.slot_overlay_shown:
+            shell.deiconify()
+            ui.window_style(shell, rounded=True, no_activate=True)
+            shell.lift()
+            self.slot_overlay_shown = True
 
     def expand_player(self, fullscreen=False):
         if self.session:
