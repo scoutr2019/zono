@@ -51,7 +51,7 @@ import telemetry
 import updater
 from i18n import T
 
-VERSION = "2.4.8"
+VERSION = "2.4.9"
 TABS = {"home": T("Ontdekken"), "live": T("Live TV"), "guide": T("TV-gids"), "movie": T("Films"), "series": T("Series"),
         "favorites": T("Favorieten"), "downloads": T("Downloads"), "settings": T("Instellingen")}
 SAFE_MODE = False

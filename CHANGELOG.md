@@ -1,5 +1,8 @@
 # Wijzigingen
 
+## 2.4.9
+- Het kleine live-tv-beeld kan nu pauzeren en hervatten zonder naar groot scherm te gaan. Dubbelklikken opent nog steeds groot scherm.
+
 ## 2.4.8
 - Bij het scrollen door grote zoekresultaten doet Zono minder werk bij het tonen van nieuwe film- en seriekaarten.
 - Zono komt in de Microsoft Store. De Store-versie wordt door de Store bijgewerkt (de eigen updater staat daar uit) en is door Microsoft ondertekend. `tools/build_msix.py` maakt het pakket.
