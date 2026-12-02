@@ -3547,19 +3547,30 @@ class Zono:
             landscape = all(i["kind"] == "live" for i in entries)
             card_w, gap = S(WIDE[0] if landscape else CARD[0]), S(20)
             columns = max(2, (self.page_width() - 2 * S(padx) + gap) // (card_w + gap))
-            cards = tk.Frame(block, bg=BG)
+            # A flat canvas avoids moving four native Tk widgets per card on
+            # every scroll frame. Keep the existing incremental page growth.
+            cards = tk.Canvas(block, bg=BG, highlightthickness=0, borderwidth=0, height=1,
+                              width=columns * (card_w + gap) - gap)
+            cards.cards = []
             cards.pack(anchor="w")
-            chunk = columns * 2
+            card_h = S(WIDE[1] if landscape else CARD[1])
+            row_h = (card_h + S(9) + ui.tk_font(10, True).metrics("linespace") + 1
+                     + ui.tk_font(9).metrics("linespace") + S(2))
+            stride = row_h + S(26)
             shown = [0]  # cards built so far (or on their way)
 
             def build(start, end):
                 if not cards.winfo_exists():
                     return
-                for index in range(start, min(start + chunk, end)):
-                    self.card(cards, entries[index], landscape, entries).grid(
-                        row=index // columns, column=index % columns, padx=(0, gap), pady=(0, S(26)), sticky="nw")
-                if start + chunk < end:
-                    self.defer(lambda: build(start + chunk, end))
+                # One row at a time leaves room for wheel and paint events.
+                stop = min(start + columns, end)
+                for index in range(start, stop):
+                    row, col = divmod(index, columns)
+                    self.rail_card(cards, col * (card_w + gap), entries[index], entries,
+                                   y=row * stride, landscape=landscape)
+                cards.configure(height=((stop - 1) // columns + 1) * stride)
+                if stop < end:
+                    self.defer(lambda: build(stop, end))
 
             def show_until(end):
                 end = min(end, len(entries))
@@ -3622,48 +3633,6 @@ class Zono:
             return lambda: self.show_detail(item)
         return lambda: self.open_player(item, [entry for entry in (playlist or []) if entry["kind"] == "live"])
 
-    def card(self, parent, item, landscape=None, playlist=None, rank=None):
-        live = item["kind"] == "live"
-        landscape = live if landscape is None else landscape
-        w, h = (S(WIDE[0]), S(WIDE[1])) if landscape else (S(CARD[0]), S(CARD[1]))
-        watched = self.progress.get(item["id"], {})
-        ratio = max(0, min(1, watched["time"] / watched["duration"])) if watched.get("duration") else None
-        tile = tk.Frame(parent, bg=BG)
-        offset = 0
-        if rank:
-            number_w, overlap = ui.rank_geometry(rank, h)
-            offset = number_w - overlap
-            first = ui.rank_placeholder(rank, w, h)
-        else:
-            first = ui.placeholder_photo(w, h)
-        art = tk.Label(tile, bg=BG, bd=0, cursor="hand2", image=first)
-        art.photos = (first, first)
-        art.hovered = False
-        art.pack(anchor="w")
-        title = label(tile, elide(item["title"], 10, w, True), 10, TEXT, BG, True, cursor="hand2")
-        title.pack(anchor="w", pady=(S(9), 0), padx=(offset, 0))
-        sub = label(tile, elide(self.card_subtitle(item, watched, ratio), 9, w), 9, MUTED)
-        sub.pack(anchor="w", pady=(1, 0), padx=(offset, 0))
-
-        def set_now(rows):
-            current = current_program(rows)
-            if current and current["title"] and sub.winfo_exists():
-                sub.configure(text=elide(T('Nu: {}').format(current['title']), 9, w), fg=SOFT)
-        tile.set_now = set_now
-
-        def hover(flag):
-            art.hovered = flag
-            if art.winfo_exists():
-                art.configure(image=art.photos[1 if flag else 0])
-                title.configure(fg=ACCENT_SOFT if flag else TEXT)
-        action = self.card_action(item, playlist)
-        for widget in (art, title):
-            widget.bind("<Enter>", lambda _: hover(True))
-            widget.bind("<Leave>", lambda _: hover(False))
-            widget.bind("<ButtonRelease-1>", lambda _: action())
-        self.load_art(art, item, (w, h), ratio, rank)
-        return tile
-
     def card_subtitle(self, item, watched, ratio):
         if item["id"] in self.watched and ratio is None:
             return T("✓ Gezien  ·  ") + KIND_LABEL.get(item["kind"], "")
@@ -3677,11 +3646,10 @@ class Zono:
         subtitle = KIND_LABEL.get(item["kind"], "") + (f"  ·  {group}" if group and group != "Overige" else "")
         return f"★ {score(item):.1f}  ·  " + subtitle if score(item) > 0 else subtitle
 
-    def rail_card(self, rail, x, item, playlist=None, rank=None):
-        """One card drawn on a row canvas: poster (with rank number), title and a line under it. Looks and works
-        like card(), without its four widgets."""
-        live = item["kind"] == "live"
-        w, h = (S(WIDE[0]), S(WIDE[1])) if live else (S(CARD[0]), S(CARD[1]))
+    def rail_card(self, rail, x, item, playlist=None, rank=None, *, y=0, landscape=None):
+        """Draw a poster and its labels on a shared shelf or grid canvas."""
+        landscape = item["kind"] == "live" if landscape is None else landscape
+        w, h = (S(WIDE[0]), S(WIDE[1])) if landscape else (S(CARD[0]), S(CARD[1]))
         watched = self.progress.get(item["id"], {})
         ratio = max(0, min(1, watched["time"] / watched["duration"])) if watched.get("duration") else None
         offset = 0
@@ -3692,8 +3660,8 @@ class Zono:
         else:
             first = ui.placeholder_photo(w, h)
         tag = f"card{len(rail.cards)}"
-        picture = CanvasPicture(rail, rail.create_image(x, 0, image=first, anchor="nw", tags=(tag,)), first)
-        top = h + S(9)
+        picture = CanvasPicture(rail, rail.create_image(x, y, image=first, anchor="nw", tags=(tag,)), first)
+        top = y + h + S(9)
         title = rail.create_text(x + offset, top, text=elide(item["title"], 10, w, True), fill=TEXT, anchor="nw",
                                  font=(FONT, 10, "bold"), tags=(tag,))
         top += ui.tk_font(10, True).metrics("linespace") + 1

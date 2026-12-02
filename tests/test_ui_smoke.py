@@ -217,10 +217,11 @@ class Smoke(unittest.TestCase):
         z.select("movie")
         self.pump(1.2)
         page = z.content
-        grid = [w for w in page.winfo_children() for w in w.winfo_children() if isinstance(w, self.app.tk.Frame)]
+        grid = next(w for block in page.winfo_children() for w in block.winfo_children()
+                    if isinstance(w, self.app.tk.Canvas) and hasattr(w, "cards"))
 
         def cards():
-            return sum(len(frame.grid_slaves()) for frame in grid if frame.winfo_exists())
+            return len(grid.cards)
         before = cards()
         self.assertEqual(before, 30)
         self.assertIsNotNone(z.grow_page)
@@ -237,6 +238,25 @@ class Smoke(unittest.TestCase):
         self.pump(1.2)
         self.assertGreater(cards(), 60)
         self.assert_clean("show more")
+
+    def test_7a2_rapid_wheel_on_movie_and_series_grids(self):
+        z = self.zono
+        for tab in ("movie", "series"):
+            with self.subTest(tab=tab):
+                z.select(tab)
+                self.pump(0.5)
+                page = z.content
+                grid = next(w for block in page.winfo_children() for w in block.winfo_children()
+                            if isinstance(w, self.app.tk.Canvas) and hasattr(w, "cards"))
+                for _ in range(50):
+                    grid.event_generate("<MouseWheel>", delta=-240)
+                    self.pump(0.025)
+                self.pump(0.75)
+                self.assertIs(z.content, page)
+                self.assertGreater(z.canvas.yview()[0], 0)
+                self.assertGreater(len(grid.cards), 30, "fast scrolling must load more rows")
+                self.assertEqual(grid.winfo_children(), [], "posters must not be native widgets")
+                self.assert_clean(f"rapid {tab} scroll")
 
     def test_7b_scrolling_glides_and_stops(self):
         """Scrolling moves by the pixel (a 24 px step made it jump) and the animation ends on its target."""
@@ -261,6 +281,40 @@ class Smoke(unittest.TestCase):
         def count(widget):
             return 1 + sum(count(child) for child in widget.winfo_children())
         self.assertLess(count(z.content), 200)
+
+    def test_7d_measure_fast_catalogue_wheel(self):
+        """Measure the same Tk wheel path on both the 2.4.8 baseline and candidate."""
+        z = self.zono
+        original = z.scroll_step
+        stamps = []
+
+        def observed():
+            stamps.append(time.perf_counter())
+            original()
+
+        z.scroll_step = observed
+        try:
+            for tab in ("movie", "series"):
+                z.select(tab)
+                self.pump(0.5)
+                for _ in range(3):
+                    stamps.clear()
+                    z.canvas.yview_moveto(0)
+                    for index in range(65):
+                        z.canvas.event_generate("<MouseWheel>", delta=-240)
+                        deadline = time.perf_counter() + 0.018
+                        while time.perf_counter() < deadline:
+                            self.root.update()
+                            time.sleep(0.001)
+                    gaps = sorted((b - a) * 1000 for a, b in zip(stamps, stamps[1:]))
+                    self.assertGreater(len(gaps), 15)
+                    print(f"CATALOGUE_WHEEL {tab} frames={len(gaps)} p95_ms={gaps[int(len(gaps)*.95)]:.1f} "
+                          f"max_ms={gaps[-1]:.1f} loaded={z.limit}", flush=True)
+                    self.pump(0.55)
+                self.assertGreater(z.canvas.yview()[0], 0)
+                self.assertGreater(z.limit, 30)
+        finally:
+            del z.scroll_step
 
     def test_8b_updates_button(self):
         """Sidebar button under Settings: shows it is searching, and opens the restart panel when an update is ready."""
