@@ -262,6 +262,42 @@ class Smoke(unittest.TestCase):
             return 1 + sum(count(child) for child in widget.winfo_children())
         self.assertLess(count(z.content), 200)
 
+    def test_7d_measure_catalogue(self):
+        z = self.zono
+        run_step = z.scroll_step
+        stamps = []
+
+        def observed():
+            stamps.append(time.perf_counter())
+            run_step()
+
+        z.scroll_step = observed
+        try:
+            for tab in ("movie", "series"):
+                for _ in range(3):
+                    opened = time.perf_counter()
+                    z.select(tab)
+                    self.root.update()
+                    while z.deferred or z.defer_job:
+                        self.root.update()
+                        time.sleep(.001)
+                    opened_ms = (time.perf_counter() - opened) * 1000
+                    stamps.clear()
+                    for _ in range(65):
+                        z.canvas.event_generate("<MouseWheel>", delta=-240)
+                        until = time.perf_counter() + .018
+                        while time.perf_counter() < until:
+                            self.root.update()
+                            time.sleep(.001)
+                    gaps = sorted((b - a) * 1000 for a, b in zip(stamps, stamps[1:]))
+                    self.assertGreater(len(gaps), 15)
+                    print(f"CATALOGUE_PAGE {tab} open_ms={opened_ms:.1f} "
+                          f"p95_ms={gaps[int(len(gaps)*.95)]:.1f} max_ms={gaps[-1]:.1f} "
+                          f"loaded={z.limit}", flush=True)
+                    self.pump(.55)
+        finally:
+            del z.scroll_step
+
     def test_8b_updates_button(self):
         """Sidebar button under Settings: shows it is searching, and opens the restart panel when an update is ready."""
         z = self.zono
