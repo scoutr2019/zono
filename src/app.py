@@ -3615,6 +3615,13 @@ class Zono:
         self.limit += 30
         self.render()
 
+    def card_action(self, item, playlist=None):
+        # A search grid can contain thousands of titles. Don't scan it for
+        # every card built on the UI thread; only a clicked live card needs it.
+        if item["kind"] != "live":
+            return lambda: self.show_detail(item)
+        return lambda: self.open_player(item, [entry for entry in (playlist or []) if entry["kind"] == "live"])
+
     def card(self, parent, item, landscape=None, playlist=None, rank=None):
         live = item["kind"] == "live"
         landscape = live if landscape is None else landscape
@@ -3649,8 +3656,7 @@ class Zono:
             if art.winfo_exists():
                 art.configure(image=art.photos[1 if flag else 0])
                 title.configure(fg=ACCENT_SOFT if flag else TEXT)
-        lives = [i for i in (playlist or []) if i["kind"] == "live"]
-        action = (lambda: self.open_player(item, lives)) if live else (lambda: self.show_detail(item))
+        action = self.card_action(item, playlist)
         for widget in (art, title):
             widget.bind("<Enter>", lambda _: hover(True))
             widget.bind("<Leave>", lambda _: hover(False))
@@ -3708,8 +3714,7 @@ class Zono:
                 picture.configure(image=picture.photos[1 if flag else 0])
                 rail.itemconfigure(title, fill=ACCENT_SOFT if flag else TEXT)
                 rail.configure(cursor="hand2" if flag else "")
-        lives = [i for i in (playlist or []) if i["kind"] == "live"]
-        action = (lambda: self.open_player(item, lives)) if live else (lambda: self.show_detail(item))
+        action = self.card_action(item, playlist)
         rail.tag_bind(tag, "<Enter>", lambda _: hover(True))
         rail.tag_bind(tag, "<Leave>", lambda _: hover(False))
         rail.tag_bind(tag, "<ButtonRelease-1>", lambda _: action())

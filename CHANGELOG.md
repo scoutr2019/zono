@@ -1,6 +1,7 @@
 # Wijzigingen
 
 ## 2.4.8
+- Bij het scrollen door grote zoekresultaten doet Zono minder werk bij het tonen van nieuwe film- en seriekaarten.
 - Zono komt in de Microsoft Store. De Store-versie wordt door de Store bijgewerkt (de eigen updater staat daar uit) en is door Microsoft ondertekend. `tools/build_msix.py` maakt het pakket.
 - In de statistiek staat bij de Store-versie "Store", zodat je ziet hoeveel mensen Zono via de Store gebruiken.
 
