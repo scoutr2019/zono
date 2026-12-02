@@ -9,6 +9,12 @@ class CleanTitle(unittest.TestCase):
         self.assertEqual(countries.clean_title("NL - Breaking Bad"), "Breaking Bad")
         self.assertEqual(countries.clean_title("[TR] Uzak Şehir"), "Uzak Şehir")
 
+    def test_year_scan_keeps_the_same_suffix_behavior(self):
+        for label in ("The Matrix [1999]", "The Matrix (1999]ᵁᴴᴰ", "The Matrix (1999)\u00a0ᵁᴴᴰ"):
+            self.assertEqual(countries.clean_title(label), "The Matrix")
+        self.assertEqual(countries.clean_title("The Matrix (1999) Remastered"), "The Matrix (1999) Remastered")
+        self.assertEqual(countries.clean_title("X (1999)"), "X (1999)")
+
     def test_removes_superscript_quality_marks(self):
         self.assertNotIn("ᵁᴴᴰ", countries.clean_title("NPO 2ᵁᴴᴰ"))
 

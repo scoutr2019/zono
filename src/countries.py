@@ -136,9 +136,10 @@ _DECOR = re.compile(r"[◉●○◆◇♦★☆✦✪▶►◀◄■□▪▫•
 def is_separator(title):
     """Lines like "♦♦♦ WELCOME ♦♦♦" or "##### BELGIË #####" that providers put between channel groups."""
     text = str(title).strip()
-    symbols = len(_DECOR.findall(text)) and sum(len(m) for m in _DECOR.findall(text))
-    letters = re.sub(r"[^\w]", "", text)
-    return bool(symbols and symbols >= 3 and (len(letters) <= 24) and _DECOR.match(text) is not None)
+    if not _DECOR.match(text):
+        return False
+    symbols = sum(len(match.group()) for match in _DECOR.finditer(text))
+    return symbols >= 3 and len(re.sub(r"[^\w]", "", text)) <= 24
 
 
 _SUPERSCRIPT = re.compile(r"[\u02b0-\u02ff\u1d2c-\u1d6a\u1d9b-\u1dbf\u2070-\u209f\u00b2\u00b3\u00b9]+")
@@ -147,20 +148,26 @@ _VOD_PREFIX = re.compile(r"^\s*(?:\[[^\]]{1,8}\]|\((?:[A-Z]{2,4}|ALL|MULTI)\)|\|
                          r"[A-Z]{2,3}\s+-\s+)\s*")
 
 
+_VOD_YEAR_END = re.compile(r"[\[(](?:19|20)\d{2}[\])]$")
+
+
 @lru_cache(maxsize=200000)
 def clean_title(title):
     """Films and series: "[ALL] The Birthday Gift (2025)" -> "The Birthday Gift (2025)", "[TR] Uzak Şehir" -> "Uzak Şehir"."""
     text = str(title).strip()
     for _ in range(3):
-        stripped = _VOD_PREFIX.sub("", text, count=1)
-        if stripped == text:
+        prefix = _VOD_PREFIX.match(text)
+        if not prefix:
             break
-        text = stripped
+        text = text[prefix.end():]
     text = _SUPERSCRIPT.sub("", text).strip(" -|:")
-    # the year is shown next to the title already ("2026 · Mystery"), like Netflix
-    without_year = re.sub(r"\s*[\(\[](?:19|20)\d{2}[\)\]]\s*$", "", text).strip()
-    if len(without_year) >= 2:
-        text = without_year
+    # A year suffix is exactly six characters. Don't search over the full title.
+    year_text = text.rstrip()
+    suffix = _VOD_YEAR_END.fullmatch(year_text, max(0, len(year_text) - 6))
+    if suffix:
+        without_year = text[:suffix.start()].strip()
+        if len(without_year) >= 2:
+            text = without_year
     return text if len(text) >= 2 else str(title)
 
 
