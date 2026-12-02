@@ -1,0 +1,53 @@
+name: Windows release package proof
+on:
+  push:
+    branches: [fix/inline-live-tv-play-pause]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install build tools
+        shell: pwsh
+        run: |
+          python -m pip install -r requirements.txt pefile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          choco install nsis --yes --no-progress
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "${env:ProgramFiles(x86)}\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Build and verify Windows packages
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force stage | Out-Null
+          $root = 'https://github.com/scoutr2019/zono/releases/download/v2.4.8'
+          Invoke-WebRequest "$root/Zono.exe" -OutFile stage/base.exe
+          Invoke-WebRequest "$root/Zono-Setup.zip" -OutFile stage/base.zip
+          if ((Get-FileHash stage/base.exe).Hash -ne '93a13ada0bc625b78af58f8753bf0336c97b738d9aa62febc8d88c05c088de38') { throw 'Baseline EXE digest mismatch' }
+          if ((Get-FileHash stage/base.zip).Hash -ne '0bb71c27f276e54cec8d10ca1890d36d533ac8cb7232fee07df49fb1768ceb8b') { throw 'Baseline installer digest mismatch' }
+          Expand-Archive stage/base.zip stage/base
+          python tools/build_exe.py --base stage/base.exe --old-version 2.4.8 --version 2.4.9 --out stage/Zono.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/build_installer.py stage/Zono.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/prove_windows_release.py stage/base/Zono-Setup.exe stage/Zono-Setup.exe stage/Zono.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Compress-Archive -Path stage/Zono-Setup.exe -DestinationPath stage/Zono-Setup.zip
+          Get-FileHash stage/Zono.exe, stage/Zono-Setup.zip | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zono-windows-v2.4.9-verified
+          path: |
+            stage/Zono.exe
+            stage/Zono-Setup.zip
+          if-no-files-found: error
+          retention-days: 7
