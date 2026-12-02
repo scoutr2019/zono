@@ -85,3 +85,23 @@ jobs:
           python tools/prove_windows_release.py stage/base/Zono-Setup.exe stage/candidate/Zono-Setup.exe stage/Zono.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Get-FileHash stage/Zono.exe, stage/Zono-Setup.zip | Format-List
+
+  windows-startup-baseline:
+    if: github.head_ref == 'test/windows-2.5.0-startup-baseline' || github.ref_name == 'test/windows-2.5.0-startup-baseline'
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Time the verified 2.5.0 release with 56000 synthetic titles
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/scoutr2019/zono/releases/download/v2.5.0/Zono.exe'
+          $exe = Join-Path $env:RUNNER_TEMP 'Zono-2.5.0.exe'
+          Invoke-WebRequest $url -OutFile $exe
+          if ((Get-FileHash $exe).Hash -ne '5be9428d7f229d35ebee752ccb6805b45aff8a13021deb7a3c952b28ad09ba48') { throw 'Baseline EXE digest mismatch' }
+          python tools/measure_windows_startup.py $exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
