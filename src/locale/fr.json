@@ -644,5 +644,20 @@
   "Jaar": "Année",
   "Nog niet gezien": "Pas encore vu",
   "Vul een jaartal met vier cijfers in.": "Saisissez une année à quatre chiffres.",
-  "Toepassen": "Appliquer"
+  "Toepassen": "Appliquer",
+ "Kijklijsten": "Listes de lecture",
+ "Bewaar films en series in je eigen lijsten.": "Enregistrez vos films et séries dans vos propres listes.",
+ "Nieuwe kijklijst": "Nouvelle liste",
+ "Naam wijzigen": "Renommer",
+ "Kijklijst verwijderen": "Supprimer la liste",
+ "Kijklijst “{}” verwijderen?": "Supprimer la liste « {} » ?",
+ "Sommige bewaarde titels zijn niet beschikbaar in je huidige bibliotheek.": "Certains titres ne sont pas disponibles dans votre bibliothèque actuelle.",
+ "Gebruik ‘Kijklijst’ bij een film of serie om die hier te bewaren.": "Utilisez « Liste » sur un film ou une série pour le conserver ici.",
+ "Je hebt het maximum aantal kijklijsten bereikt.": "Vous avez atteint la limite de listes.",
+ "Kies een unieke naam met 1 tot 48 tekens.": "Choisissez un nom unique de 1 à 48 caractères.",
+ "Kijklijst bijgewerkt": "Liste mise à jour",
+ "Kijklijst": "Liste",
+ "Uit lijst halen": "Retirer de la liste",
+ "Aan lijst toevoegen": "Ajouter à la liste",
+ "Deze kijklijst is vol.": "Cette liste est pleine."
 }

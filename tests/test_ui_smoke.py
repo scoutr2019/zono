@@ -193,6 +193,72 @@ class Smoke(unittest.TestCase):
             z.select("home")
         self.assert_clean("catalogue filters")
 
+    def test_3a3_watchlists_from_poster_to_saved_list(self):
+        from unittest.mock import patch
+
+        z, app = self.zono, self.app
+        path = self.data.STATE.with_name("watchlists.json")
+        initial = z.watchlists
+        z.watchlists = {}
+
+        def click(text, icon=None, parent=None):
+            nodes = app.ui.descendants(parent or z.main)
+            next(w for w in nodes if isinstance(w, app.Pill) and w.winfo_ismapped()
+                 and (text is None or w.opts["text"] == app.T(text))
+                 and (icon is None or w.opts.get("icon") == icon)).fire()
+            self.pump(0.35)
+
+        def name(value):
+            field = next(w for w in app.ui.descendants(z.main) if type(w) is tk.Entry
+                         and w is not z.search and w.winfo_ismapped())
+            field.delete(0, "end")
+            field.insert(0, value)
+            click("Opslaan")
+
+        try:
+            z.select("movie")
+            self.pump(0.35)
+            catalogue = z.content
+            click(None, "info", catalogue)
+            click("Kijklijst")
+            name("Weekend")
+            self.assertIs(z.content, catalogue)
+            lid, = z.watchlists
+            saved, = z.watchlists[lid]["titles"]
+            self.assertEqual(app.watchlists.normalize(json.loads(path.read_text(encoding="utf-8"))), z.watchlists)
+            self.assertIsNone(z.watchlist_index)
+            z.nav["watchlists"].fire()
+            self.pump(0.4)
+            self.assertEqual(z.watchlist_index[saved]["kind"], "movie")
+            click("Naam wijzigen", parent=z.content)
+            name("Weekendfilms")
+            self.assertEqual(z.watchlists[lid]["name"], "Weekendfilms")
+            click(None, "info", z.content)
+            click("Kijklijst")
+            click("Uit lijst halen")
+            self.assertEqual(z.watchlists[lid]["titles"], [])
+            z.select("series")
+            self.pump(0.35)
+            click(None, "info", z.content)
+            click("Kijklijst")
+            click("Aan lijst toevoegen")
+            series_key, = z.watchlists[lid]["titles"]
+            z.select("watchlists")
+            self.pump(0.4)
+            self.assertEqual(z.watchlist_index[series_key]["kind"], "series")
+            with patch.object(app.messagebox, "askyesno", return_value=True):
+                click("Verwijderen", parent=z.content)
+            self.assertEqual(z.watchlists, {})
+            self.assert_clean("watchlist create, rename, add, remove and delete")
+        finally:
+            if z.sheet_close:
+                z.sheet_close()
+            z.watchlists = initial
+            z.watchlist_id = None
+            path.unlink(missing_ok=True)
+            self.data.backup_path(path).unlink(missing_ok=True)
+            z.select("home")
+
     def test_3b_search_pictures_do_not_wait_for_the_page(self):
         """The little posters in the search box have their own workers: a page full of slow posters underneath
         made them wait (the search seemed not to load)."""
