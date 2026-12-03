@@ -29,7 +29,8 @@ const server = http.createServer((req, res) => {
   const origin = "http://127.0.0.1:" + server.address().port;
   const browser = await chromium.launch(process.env.ZONO_CHROMIUM ? { executablePath: process.env.ZONO_CHROMIUM } : {});
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
-  const errors = [];
+  page.setDefaultTimeout(9000);
+  const errors = [], failures = [];
   page.on("pageerror", e => errors.push(e.message));
   try {
     let allowPrimary;
@@ -60,74 +61,99 @@ const server = http.createServer((req, res) => {
     await page.goto(origin + "/index.html");
     const key = value => page.evaluate(code => Zono.key(code), value);
     const press = async sel => { await page.locator(sel).focus(); await page.keyboard.press("Enter"); };
-    const movieShelf = page.locator(".continue-first");
-    await movieShelf.getByText("Original progress").waitFor();
-    assert.equal(await page.locator(".main .spinner").count(), 1, "cached progress is actionable before the catalogue responds");
-    await press('.continue-first .card');
-    assert.match(await page.evaluate(() => ZonoNativeVideo.src), /cached/);
-    await key(19); await key(19); assert.equal(await page.evaluate(() => ZonoNativeVideo.paused), true);
-    await key(415); await key(415); assert.equal(await page.evaluate(() => ZonoNativeVideo.paused), false);
-    await key(40); await page.locator("#sheet").getByText("Sleep timer", { exact: true }).click();
-    await page.locator("#sheet").getByText("15 minutes", { exact: true }).click();
-    await page.locator("#player").waitFor({ state: "hidden" });
-    assert.match(await page.locator("#toast").textContent(), /sleep timer/i);
-    console.log("cached Continue Watching, explicit hardware Play/Pause, and countdown sleep");
+    const attempt = async (label, run) => {
+      try { await run(); console.log("PASS " + label); }
+      catch (error) { failures.push(label + ": " + error.stack); console.error("FAIL " + label + ": " + error.message); }
+    };
+    await attempt("cached Continue Watching, explicit hardware Play/Pause, and countdown sleep", async () => {
+      const movieShelf = page.locator(".continue-first");
+      await movieShelf.getByText("Original progress").waitFor();
+      assert.equal(await page.locator(".main .spinner").count(), 1, "cached progress is actionable before the catalogue responds");
+      await press('.continue-first .card');
+      assert.match(await page.evaluate(() => ZonoNativeVideo.src), /cached/);
+      await key(19); await key(19); assert.equal(await page.evaluate(() => ZonoNativeVideo.paused), true);
+      await key(415); await key(415); assert.equal(await page.evaluate(() => ZonoNativeVideo.paused), false);
+      await key(40); await page.locator("#sheet").getByText("Sleep timer", { exact: true }).click();
+      await page.locator("#sheet").getByText("15 minutes", { exact: true }).click();
+      await page.locator("#player").waitFor({ state: "hidden" });
+      assert.match(await page.locator("#toast").textContent(), /sleep timer/i);
+    });
     allowPrimary();
+    if (await page.locator("#sheet").isVisible()) await key(461);
+    if (await page.locator("#player").isVisible()) await key(461);
     await page.waitForFunction(() => Zono.state.shelves.movies.length === 140);
-    await press('[data-key="menu-movies"]');
-    const card = page.locator(".grid .poster");
-    // A real focus of the last row expands the lazy grid.
-    await page.evaluate(() => { const grid = document.querySelector(".grid"); grid._more(); const scroller = grid.closest(".scroll-y"); scroller.scrollTop = 2410; grid.children[71].focus({ preventScroll: true }); scroller.scrollTop = 2400; });
-    const before = await page.evaluate(() => ({ key: document.activeElement.getAttribute("data-key"), scroll: document.querySelector(".main .scroll-y").scrollTop, count: document.querySelector(".grid").children.length }));
-    await page.keyboard.press("Enter"); await page.locator(".detail").waitFor();
-    await key(461); await card.first().waitFor();
-    const after = await page.evaluate(() => ({ key: document.activeElement.getAttribute("data-key"), scroll: document.querySelector(".main .scroll-y").scrollTop, count: document.querySelector(".grid").children.length }));
-    assert.deepEqual(after, before);
-    console.log("preserved exact browsing focus, scroll and lazy rows");
-    await press('[data-key="menu-live"]');
-    // Play using real UI, then simulate an interrupted clean live native end before retry.
-    await page.locator(".channels .row-item").filter({ hasText: "Primary TV" }).first().click();
-    if (await page.locator("#player").evaluate(el => el.classList.contains("mini"))) await page.locator(".channels .row-item").filter({ hasText: "Primary TV" }).first().click();
-    await page.waitForFunction(() => !document.getElementById("player").hidden && !Zono.P.mini);
-    await page.evaluate(() => ZonoNativeVideo.emit("ended"));
-    await page.locator("#recovery").getByText(/reconnecting/i).waitFor();
-    const loads = await page.evaluate(() => ZonoNativeVideo.loads);
-    await key(13);
-    assert.ok(await page.evaluate(() => ZonoNativeVideo.loads) > loads, "remote OK retries immediately");
-    await page.evaluate(() => ZonoNativeVideo.emit("playing"));
-    await page.locator("#recovery").waitFor({ state: "hidden" });
-    await key(461);
-    console.log("clean live stream end, visible recovery, remote retry, recovered UI");
-    await press('[data-key="menu-settings"]');
-    await press('[data-key="sources"]');
-    await page.locator("#sheet").getByText("Add source", { exact: false }).click();
-    await page.fill('[data-key="source-name"]', "Second");
-    await page.fill('[data-key="source-m3u"]', origin + "/secondary.m3u");
-    await press('[data-key="source-connect"]');
-    await page.waitForFunction(() => Zono.state.shelves.live.some(x => x.title === "Secondary TV"));
-    assert.deepEqual(await page.evaluate(() => Zono.state.progress), []);
-    await press('[data-key="menu-settings"]');
-    await press('[data-key="sources"]');
-    await page.locator("#sheet").getByText("Original source", { exact: true }).click();
-    await page.waitForFunction(() => Zono.state.shelves.movies.length === 140);
-    assert.equal(await page.evaluate(() => Zono.state.progress[0].item.title), "Original progress");
-    console.log("sources added and switched through remote UI with independent data");
-    await page.evaluate(() => {
-      Zono.state.progress = [{ item: { id: "ep-here", kind: "episode", title: "Test episode", url: location.origin + "/series/one.webm", group: "1" }, pos: 100, dur: 300 }];
-      Zono.render();
+    await attempt("preserved exact browsing focus, scroll and lazy rows", async () => {
+      await page.mouse.move(0, 0);
+      await press('[data-key="menu-movies"]');
+      await press('.main .pill[data-key="p-Feature Films"]');
+      const card = page.locator(".grid .poster");
+      await page.evaluate(() => {
+        const grid = document.querySelector(".grid"); grid._more();
+        const target = grid.children[71];
+        target.scrollIntoView({ block: "center" });
+        target.focus({ preventScroll: true });
+      });
+      const before = await page.evaluate(() => ({ key: document.activeElement.getAttribute("data-key"), scroll: document.querySelector(".main .scroll-y").scrollTop, count: document.querySelector(".grid").children.length, filter: document.querySelector(".main .pill.sel").textContent }));
+      assert.match(before.key, /film71\.webm$/);
+      await page.keyboard.press("Enter"); await page.locator(".detail").waitFor();
+      assert.equal(await page.locator(".detail h1").textContent(), "Film 71");
+      await key(461); await card.first().waitFor();
+      const after = await page.evaluate(() => ({ key: document.activeElement.getAttribute("data-key"), scroll: document.querySelector(".main .scroll-y").scrollTop, count: document.querySelector(".grid").children.length, filter: document.querySelector(".main .pill.sel").textContent }));
+      assert.deepEqual(after, before);
     });
-    await press(".continue-first .card");
-    await key(40); await page.locator("#sheet").getByText("Sleep timer", { exact: true }).click();
-    await page.locator("#sheet").getByText("End of the current episode", { exact: true }).click();
-    await page.evaluate(() => {
-      Zono.P.queue.push({ kind: "episode", id: "ep-next", title: "Unwanted autoplay", url: location.origin + "/series/two.webm" });
-      ZonoNativeVideo.currentTime = ZonoNativeVideo.duration;
-      ZonoNativeVideo.emit("ended");
+    await attempt("clean live stream end, visible recovery, remote retry, recovered UI", async () => {
+      await press('[data-key="menu-live"]');
+      // Play using real UI, then simulate an interrupted clean live native end before retry.
+      await page.locator(".channels .row-item").filter({ hasText: "Primary TV" }).first().click();
+      if (await page.locator("#player").evaluate(el => el.classList.contains("mini"))) await page.locator(".channels .row-item").filter({ hasText: "Primary TV" }).first().click();
+      await page.waitForFunction(() => !document.getElementById("player").hidden && !Zono.P.mini);
+      await page.evaluate(() => ZonoNativeVideo.emit("ended"));
+      await page.locator("#recovery").getByText(/reconnecting/i).waitFor();
+      const loads = await page.evaluate(() => ZonoNativeVideo.loads);
+      await key(13);
+      assert.ok(await page.evaluate(() => ZonoNativeVideo.loads) > loads, "remote OK retries immediately");
+      await page.evaluate(() => ZonoNativeVideo.emit("playing"));
+      await page.locator("#recovery").waitFor({ state: "hidden" });
+      await key(461);
     });
-    await page.locator("#player").waitFor({ state: "hidden" });
-    assert.match(await page.locator("#toast").textContent(), /sleep timer/i);
-    assert.equal(await page.evaluate(() => Zono.P.index), 0);
-    console.log("end-of-episode sleep prevents autoplay");
+    if (await page.locator("#sheet").isVisible()) await key(461);
+    if (await page.locator("#player").isVisible()) await key(461);
+    await attempt("sources added and switched through remote UI with independent data", async () => {
+      await press('[data-key="menu-settings"]');
+      await press('[data-key="sources"]');
+      await page.locator("#sheet").getByText("Add source", { exact: false }).click();
+      await page.fill('[data-key="source-name"]', "Second");
+      await page.fill('[data-key="source-m3u"]', origin + "/secondary.m3u");
+      await press('[data-key="source-connect"]');
+      await page.waitForFunction(() => Zono.state.shelves.live.some(x => x.title === "Secondary TV"));
+      assert.deepEqual(await page.evaluate(() => Zono.state.progress), []);
+      await press('[data-key="menu-settings"]');
+      await press('[data-key="sources"]');
+      await page.locator("#sheet").getByText("Original source", { exact: true }).click();
+      await page.waitForFunction(() => Zono.state.shelves.movies.length === 140);
+      assert.equal(await page.evaluate(() => Zono.state.progress[0].item.title), "Original progress");
+    });
+    if (await page.locator("#sheet").isVisible()) await key(461);
+    if (await page.locator("#player").isVisible()) await key(461);
+    await attempt("end-of-episode sleep prevents autoplay", async () => {
+      await press('[data-key="menu-discover"]');
+      await page.evaluate(() => {
+        Zono.state.progress = [{ item: { id: "ep-here", kind: "episode", title: "Test episode", url: location.origin + "/series/one.webm", group: "1" }, pos: 100, dur: 300 }];
+        Zono.render();
+      });
+      await press(".continue-first .card");
+      await key(40); await page.locator("#sheet").getByText("Sleep timer", { exact: true }).click();
+      await page.locator("#sheet").getByText("End of the current episode", { exact: true }).click();
+      await page.evaluate(() => {
+        Zono.P.queue.push({ kind: "episode", id: "ep-next", title: "Unwanted autoplay", url: location.origin + "/series/two.webm" });
+        ZonoNativeVideo.currentTime = ZonoNativeVideo.duration;
+        ZonoNativeVideo.emit("ended");
+      });
+      await page.locator("#player").waitFor({ state: "hidden" });
+      assert.match(await page.locator("#toast").textContent(), /sleep timer/i);
+      assert.equal(await page.evaluate(() => Zono.P.index), 0);
+    });
     assert.deepEqual(errors, []);
+    assert.deepEqual(failures, []);
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; }).finally(() => server.close());

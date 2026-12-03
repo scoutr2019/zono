@@ -284,6 +284,10 @@ function check(ok, what) { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok
   await key("Enter"); await page.waitForSelector(".detail .btn");
   await focusKey("d-play"); await key("Enter"); await sleep(1500);
   check((await video()).t > 0.3, "the film plays");
+  const fixtureDuration = await page.locator("#video").evaluate(v => v.duration);
+  if (!Number.isFinite(fixtureDuration) || fixtureDuration < 100) {
+    throw new Error("The e2e video fixture must last at least 100 seconds to record a non-final resume point at 80 seconds.");
+  }
   await key("ArrowDown"); await sleep(150);
   check((await page.textContent("#sheet")).includes("Ondertitels zoeken"), "▼ opens subtitles and audio");
   await page.evaluate(() => localStorage.setItem("zono.opensubtitles", JSON.stringify("testkey1234567")));

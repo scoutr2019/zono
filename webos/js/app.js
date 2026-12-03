@@ -2072,13 +2072,21 @@
     if (a && a === okTarget && a._go && a.tagName !== "INPUT") { okTarget = null; a._go(); }
     okTarget = null;
   });
-  document.addEventListener("mouseover", function (e) {
+  // Moving focus with the remote scrolls/rebuilds cards under a stationary Magic Remote cursor.
+  // A synthetic hover from that layout change must not take the remote's restored focus.
+  var pointerX = null, pointerY = null;
+  document.addEventListener("mousemove", function (e) {
+    if (e.clientX === pointerX && e.clientY === pointerY) return;
+    pointerX = e.clientX; pointerY = e.clientY;
     var el = e.target.closest && e.target.closest(".f");
     if (el && el !== document.activeElement && (!playerOpen() || sheetOpen())) { try { el.focus({ preventScroll: true }); } catch (x) { el.focus(); } }
   });
   document.addEventListener("click", function (e) {
     var el = e.target.closest && e.target.closest(".f");
-    if (el && el._go && (!playerOpen() || sheetEl.contains(el)) && el.tagName !== "INPUT") el._go();
+    if (el && el._go && (!playerOpen() || sheetEl.contains(el)) && el.tagName !== "INPUT") {
+      if (el !== document.activeElement) { try { el.focus({ preventScroll: true }); } catch (x) { el.focus(); } }
+      el._go();
+    }
   });
   document.addEventListener("wheel", function (e) {
     var node = e.target.closest && e.target.closest(".scroll-y, .scroll-x");
