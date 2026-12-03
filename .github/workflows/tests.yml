@@ -31,7 +31,7 @@ jobs:
         run: xvfb-run -a -s "-screen 0 1920x1080x24" python -m unittest discover -s tests -t . -v
 
   linux-build-windows-assets:
-    if: github.ref_name == 'feature/windows-quality-next'
+    if: github.ref_name == 'fix/windows-search-first-launch'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -46,14 +46,14 @@ jobs:
           sudo apt-get install -y nsis
           python -m pip install -r requirements.txt pefile
           mkdir stage
-          curl -fsSL --retry 2 https://github.com/scoutr2019/zono/releases/download/v2.6.0/Zono.exe -o stage/base.exe
-          echo '2c75decaa33f95cc3feb3c8606abb45ad417eaa941cd515b72b34aa7b539d418  stage/base.exe' | sha256sum -c -
-          python tools/build_exe.py --base stage/base.exe --old-version 2.6.0 --version 2.7.0 --out stage/Zono.exe
+          curl -fsSL --retry 2 https://github.com/scoutr2019/zono/releases/download/v2.7.0/Zono.exe -o stage/base.exe
+          echo 'dae603c081e0f8bb4f670a86b5583c4ca422e42f68d115623050899c63de7cf6  stage/base.exe' | sha256sum -c -
+          python tools/build_exe.py --base stage/base.exe --old-version 2.7.0 --version 2.7.1 --out stage/Zono.exe
           python tools/build_installer.py stage/Zono.exe
           (cd stage && zip -q -0 Zono-Setup.zip Zono-Setup.exe && sha256sum Zono.exe Zono-Setup.zip | tee SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: zono-windows-v2.7.0-build
+          name: zono-windows-v2.7.1-build
           path: |
             stage/Zono.exe
             stage/Zono-Setup.zip
@@ -72,15 +72,15 @@ jobs:
           python-version: "3.12"
       - uses: actions/download-artifact@v4
         with:
-          name: zono-windows-v2.7.0-build
+          name: zono-windows-v2.7.1-build
           path: stage
       - name: Install, update and launch the same packages
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $url = 'https://github.com/scoutr2019/zono/releases/download/v2.6.0/Zono-Setup.zip'
+          $url = 'https://github.com/scoutr2019/zono/releases/download/v2.7.0/Zono-Setup.zip'
           Invoke-WebRequest $url -OutFile stage/base.zip
-          if ((Get-FileHash stage/base.zip).Hash -ne 'bb4d5903b33f1899e4c8e47c33a796bae6b79ae21cf2417a1c954107adb56ef1') { throw 'Baseline installer digest mismatch' }
+          if ((Get-FileHash stage/base.zip).Hash -ne '6654a8bfeb0cac2a759c007332c1962fad21a2c05cad55f1e26e4314ab85706d') { throw 'Baseline installer digest mismatch' }
           Expand-Archive stage/base.zip stage/base
           Expand-Archive stage/Zono-Setup.zip stage/candidate
           python tools/prove_windows_release.py stage/base/Zono-Setup.exe stage/candidate/Zono-Setup.exe stage/Zono.exe
@@ -91,26 +91,101 @@ jobs:
           }
           Get-FileHash stage/Zono.exe, stage/Zono-Setup.zip | Format-List
 
-      - name: Set up FFmpeg and reuse the exact candidate VLC runtime
+  windows-fresh-install:
+    needs: linux-build-windows-assets
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: zono-windows-v2.7.1-build
+          path: stage
+      - name: Verify the packaged first launch offers optional source setup
+        shell: pwsh
+        run: |
+          Expand-Archive stage/Zono-Setup.zip stage/candidate
+          python tools/prove_windows_release.py --fresh stage/candidate/Zono-Setup.exe stage/Zono.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+  store-payload:
+    needs: linux-build-windows-assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: zono-windows-v2.7.1-build
+          path: stage
+      - name: Stage Store payload from the tested Windows executable
+        run: |
+          (cd stage && sha256sum -c SHA256SUMS.txt)
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
+          python -m pip install -r requirements.txt
+          python tools/stage_store_payload.py stage/Zono.exe payload
+          tar -czf store-stage.tar.gz -C payload .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zono-store-2.7.1-payload
+          path: store-stage.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
+
+  store-msix:
+    needs: store-payload
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: zono-store-2.7.1-payload
+      - name: Pack and unpack with Windows SDK validation enabled
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
-            choco install ffmpeg --yes --no-progress
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path stage, check, out | Out-Null
+          tar -xf store-stage.tar.gz -C stage
+          if ($LASTEXITCODE) { throw 'Payload extraction failed' }
+          $kits = Join-Path (Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Windows Kits') '10/bin'
+          $sdk = Get-ChildItem -Path $kits -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'x64/MakeAppx.exe') } | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+          if (!$sdk) { throw 'Windows SDK MakeAppx.exe is missing' }
+          $packager = Join-Path $sdk.FullName 'x64/MakeAppx.exe'
+          & $packager pack /d stage /p out/Zono-2.7.1-Store-SDK.msix /o
+          if ($LASTEXITCODE) { throw 'MakeAppx pack failed' }
+          & $packager unpack /p out/Zono-2.7.1-Store-SDK.msix /d check /o
+          if ($LASTEXITCODE) { throw 'MakeAppx unpack validation failed' }
+          $root = (Resolve-Path stage).Path
+          $count = 0
+          foreach ($original in Get-ChildItem stage -Recurse -File) {
+            $relative = [IO.Path]::GetRelativePath($root, $original.FullName)
+            if ($relative -eq 'AppxManifest.xml') { continue }
+            $decoded = Join-Path check $relative
+            if (!(Test-Path -LiteralPath $decoded)) { throw "Missing $relative" }
+            if ((Get-FileHash -LiteralPath $decoded).Hash -ne (Get-FileHash -LiteralPath $original.FullName).Hash) { throw "Changed $relative" }
+            $count++
           }
-          $runtime = Join-Path $env:LOCALAPPDATA 'Zono/app/2.7.0'
-          $dll = Get-ChildItem -Path $runtime -Filter libvlc.dll -Recurse | Select-Object -First 1
-          if (-not $dll) { throw 'Packaged runtime is missing libvlc.dll' }
-          Copy-Item -Path $dll.DirectoryName -Destination 'src/video' -Recurse
-          python -m pip install -r requirements.txt
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Cut and restore a localhost stream in real VLC
-        run: python tools/prove_windows_stream_recovery.py
-      - name: Play and pause with the background media key
-        run: python tools/prove_windows_media_keys.py
-      - name: Scroll a large library and switch episodes using real VLC
-        run: python tools/prove_windows_catalogue_and_tracks.py
+          [xml] $manifest = Get-Content check/AppxManifest.xml -Raw
+          $identity = $manifest.Package.Identity
+          if ($identity.Name -ne 'Zono.Zono' -or $identity.Version -ne '2.7.1.0' -or $identity.Publisher -ne 'CN=3BBD4175-39C5-4975-8302-FB665AEB9179' -or $identity.ProcessorArchitecture -ne 'x64') { throw 'Unexpected Store identity' }
+          Write-Host "Checked $count unchanged payload files and Store identity"
+          $hash = (Get-FileHash out/Zono-2.7.1-Store-SDK.msix).Hash.ToLowerInvariant()
+          "$hash  Zono-2.7.1-Store-SDK.msix" | Set-Content out/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zono-store-v2.7.1-sdk
+          path: out/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
 
   startup-compare-build:
     if: github.head_ref == 'perf/windows-startup-title-cleaning' || github.ref_name == 'perf/windows-startup-title-cleaning'

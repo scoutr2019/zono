@@ -148,6 +148,97 @@ class Smoke(unittest.TestCase):
         z.sheet_close()
         self.assert_clean("quick information")
 
+    def test_3a1_search_scope_matches_in_dropdown_and_full_results(self):
+        z = self.zono
+        actual_rows, actual_results, looked_in_guide = [], [], []
+        real_row, real_section = z.search_row, z.section
+        real_live, real_guide_view = z.live_view, z.guide_view
+        filters = z.preferences.pop("vod_filters", None)
+
+        def row(panel, item, width, lives):
+            actual_rows.append(item)
+            return real_row(panel, item, width, lives)
+
+        def section(title, entries, *args, **kwargs):
+            if z.query.get() and kwargs.get("grid"):
+                actual_results.extend(entries)
+            return real_section(title, entries, *args, **kwargs)
+
+        def observed_live(view):
+            def render(pool, entries):
+                if z.query.get():
+                    actual_results.extend(entries)
+                return view(pool, entries)
+            return render
+
+        def guide(query):
+            looked_in_guide.append(query)
+            return 0
+
+        try:
+            z.search_row, z.section = row, section
+            z.live_view, z.guide_view = observed_live(real_live), observed_live(real_guide_view)
+            z.guide_results = guide
+            for tab, expected in (("movie", {"movie"}), ("series", {"series"}), ("live", {"live"}),
+                                  ("guide", {"live"}), ("home", {"movie", "series", "live"})):
+                with self.subTest(tab=tab):
+                    z.select(tab)
+                    self.pump(.25)
+                    actual_rows.clear()
+                    actual_results.clear()
+                    looked_in_guide.clear()
+                    z.open_search()
+                    self.pump(.25)
+                    z.search_var.set("0")  # matches Film, Serie and Kanaal in the same catalogue
+                    self.pump(.3)
+                    self.assertEqual({i["kind"] for i in actual_rows}, expected)
+                    self.root.focus_force()
+                    z.search.focus_force()
+                    self.pump(.06)
+                    z.search_move(-1, absolute=True)  # real mouse can be sitting over the dropdown in CI
+                    z.search.event_generate("<Return>")
+                    self.pump(.5)
+                    self.assertEqual(z.query.get(), "0")
+                    self.assertEqual({i["kind"] for i in actual_results}, expected)
+                    self.assertEqual(bool(looked_in_guide), tab == "home")
+                    if tab == "movie":
+                        item = actual_results[0]
+                        z.card_action(item)()
+                        self.pump(.2)
+                        z.back()
+                        self.pump(.5)
+                        self.assertEqual(z.query.get(), "0")
+                        self.assertEqual({i["kind"] for i in actual_results}, expected)
+        finally:
+            del z.search_row, z.section, z.live_view, z.guide_view, z.guide_results
+            if filters is not None:
+                z.preferences["vod_filters"] = filters
+            z.select("home")
+        self.assert_clean("scoped search")
+
+    def test_3a1a_fast_enter_never_activates_a_stale_search_row(self):
+        z = self.zono
+        z.select("movie")
+        try:
+            z.open_search()
+            z.search_var.set("film nummer")
+            self.pump(.45)
+            z.search_move(0, absolute=True)  # independent of the desktop pointer hovering over a result
+            self.assertEqual(z.search_index, 0)
+            z.search_var.set("geen-zono-trefwoorden")
+            z.search_activate()
+            self.pump(.35)
+            self.assertIsNone(z.detail_item)
+            self.assertEqual(z.query.get(), "geen-zono-trefwoorden")
+            z.open_search()
+            z.search_var.set("film")
+            z.select("series")
+            self.assertFalse(z.search_open)
+            self.assertFalse(z.search_var.get())
+        finally:
+            z.select("home")
+        self.assert_clean("stale search keyboard input")
+
     def test_3a2_vod_filters_from_the_real_controls(self):
         z = self.zono
         z.select("movie")
@@ -182,6 +273,22 @@ class Smoke(unittest.TestCase):
             self.assertTrue(captured[-1])
             self.assertNotIn(watched["id"], {it["id"] for it in captured[-1]})
             self.assertEqual({self.app.vod_filters.release_year(it) for it in captured[-1]}, {"2024"})
+            shown = []
+            real_row = z.search_row
+            def record_row(panel, item, width, lives):
+                shown.append(item)
+                return real_row(panel, item, width, lives)
+            z.search_row = record_row
+            try:
+                z.open_search()
+                z.search_var.set("film")
+                self.pump(.4)
+                self.assertTrue(shown)
+                self.assertEqual({self.app.vod_filters.release_year(it) for it in shown}, {"2024"})
+                self.assertNotIn(watched["id"], {it["id"] for it in shown})
+            finally:
+                z.close_search()
+                del z.search_row
             z.query.set("film")
             self.pump(0.5)
             self.assertTrue(captured[-1])

@@ -57,7 +57,7 @@ import series_tracks
 import windows_media_keys
 from i18n import T
 
-VERSION = "2.7.0"
+VERSION = "2.7.1"
 TABS = {"home": T("Ontdekken"), "live": T("Live TV"), "guide": T("TV-gids"), "movie": T("Films"), "series": T("Series"),
         "favorites": T("Favorieten"), "watchlists": T("Kijklijsten"), "downloads": T("Downloads"), "settings": T("Instellingen")}
 SAFE_MODE = False
@@ -1123,7 +1123,8 @@ class Zono:
         self.library = view["library"]
         self.watchlist_index = None
         self.search_pool = view["search_pool"]
-        self.search_cache = ("", None)
+        self.search_cache = (None, "", ())
+        self.search_suggestion_key = None
         self.by_kind, self.best, self.rated = view["by_kind"], view["best"], view["rated"]
         self.newest, self.top = view["newest"], view["top"]
         self.sync_titles(self.library)
@@ -1576,6 +1577,7 @@ class Zono:
     # ------------------------------------------------------------ navigation
 
     def select(self, tab):
+        self.close_search()
         if tab != self.tab:
             self.guide_day = 0
         self.tab = tab
@@ -1655,7 +1657,7 @@ class Zono:
             return
         if self.tab in ("live", "guide"):
             pool = self.by_kind.get("live", [])
-            entries = [i for i in pool if self.in_category(i) and (not query or query in str(i["title"]).casefold())]
+            entries = self.search_items(query) if query else [i for i in pool if self.in_category(i)]
             if self.tab == "live":
                 head = self.page_header(T("Live TV"), T('{} zenders').format(number(len(pool))) if pool else T("Nog geen zenders"))
                 if len(pool) > 1:
@@ -1669,11 +1671,10 @@ class Zono:
             return
         if query:
             filters = vod_filters.normalize(self.preferences.get("vod_filters"))
-            results = [i for i in self.library if query in str(i["title"]).casefold()
-                       and (not filters or vod_filters.matches(i, filters, self.watched))]
+            results = self.search_items(query, filters)
             self.page_header(T("Zoekresultaten"), T('{} titels voor “{}”').format(number(len(results)), self.query.get().strip()))
             self.vod_filter_button(filters)
-            programmes = self.guide_results(query)
+            programmes = self.guide_results(query) if self.search_kind() is None else 0
             if results or not programmes:
                 self.section(None, results, grid=True)
             return
@@ -2728,6 +2729,7 @@ class Zono:
         # a number that only goes up: the search button redraws itself onto this picture. id() was used before,
         # but Python gives a freed picture's id to the next one, so the button kept the previous slide's colour.
         canvas.look_token = next(LOOK_TOKENS)
+        canvas.visible_bg, canvas.look_frame = start, 0
         self.queue_search_look()
         canvas.photo = ImageTk.PhotoImage(start)
         canvas.create_image(0, 0, image=canvas.photo, anchor="nw")
@@ -2743,7 +2745,10 @@ class Zono:
                 amount = min(1.0, (monotonic() - began) / 0.4)
                 amount = amount * amount * (3 - 2 * amount)  # ease in and out
                 # paint into the same image instead of swapping images: no flash between frames
-                canvas.photo.paste(background if amount >= 1 else Image.blend(old, background, amount))
+                canvas.visible_bg = background if amount >= 1 else Image.blend(old, background, amount)
+                canvas.photo.paste(canvas.visible_bg)
+                canvas.look_frame += 1
+                self.queue_search_look()
                 if amount < 1:
                     canvas.after(16, frame)
                 else:
@@ -5583,7 +5588,10 @@ class Zono:
             provider = self.panel(area, T("Bronnen"), summary)
             buttons = tk.Frame(provider, bg=PANEL)
             buttons.pack(anchor="w", pady=(S(16), 0))
-            Pill(buttons, T("Bronnen beheren"), self.show_sources, kind="ghost", icon="wifi", h=40).pack(side="left")
+            if not self.source and not self.raw_library and len(data.profile_sources(self.profile)) == 1:
+                Pill(buttons, T("Bron koppelen"), self.configure_source, kind="primary", icon="wifi", h=40).pack(side="left")
+            else:
+                Pill(buttons, T("Bronnen beheren"), self.show_sources, kind="ghost", icon="wifi", h=40).pack(side="left")
             if self.source:
                 Pill(buttons, T("Bibliotheek vernieuwen"), lambda: self.refresh_library(False), kind="ghost", icon="refresh",
                      h=40).pack(side="left", padx=S(10))
@@ -5764,6 +5772,27 @@ class Zono:
         entry.bind("<FocusIn>", lambda _: border.configure(highlightbackground=ACCENT))
         entry.bind("<FocusOut>", lambda _: border.configure(highlightbackground=LINE))
         return entry
+
+    def offer_first_source(self):
+        """One invitation, not a setup requirement or the credential form itself."""
+        if not self.profile or self.profile.get("kids") or self.source or self.raw_library or self.sheet_close:
+            return
+        window = self.sheet(470, 0)
+        frame = tk.Frame(window, bg=SIDE, padx=S(32), pady=S(28))
+        frame.pack(fill="both", expand=True)
+        label(frame, T("Welkom bij Zono"), 20, TEXT, SIDE, True).pack(anchor="w")
+        label(frame, T("Heb je een IPTV-abonnement? Koppel je bron nu, of doe het later via Instellingen › Bronnen."),
+              10, MUTED, SIDE, wraplength=S(380), justify="left").pack(anchor="w", pady=(S(6), S(18)))
+        buttons = tk.Frame(frame, bg=SIDE)
+        buttons.pack(anchor="w")
+
+        def connect():
+            window.close()
+            self.configure_source()
+
+        Pill(buttons, T("Bron koppelen"), connect, kind="primary", icon="wifi", h=42).pack(side="left")
+        Pill(buttons, T("Later"), window.close, kind="ghost", h=42).pack(side="left", padx=(S(10), 0))
+        trace("uitnodiging bron koppelen getoond")
 
     def show_sources(self):
         if not self.profile or self.profile.get("kids"):
@@ -6115,14 +6144,14 @@ class Zono:
         holder = tk.Frame(self.main, bg=BG)
         holder.place(relx=1, x=-S(34), y=S(22), anchor="ne")
         self.search_holder = holder
-        self.search_button = tk.Label(holder, bg=BG, bd=0, cursor="hand2")
+        self.search_button = tk.Label(holder, bg=BG, bd=0, padx=0, pady=0, highlightthickness=0, cursor="hand2")
         self.search_button.pack()
         self.search_button.hover = False
         self.search_button.bind("<Button-1>", lambda _: self.open_search())
         self.search_button.bind("<Enter>", lambda _: self.hover_search(True))
         self.search_button.bind("<Leave>", lambda _: self.hover_search(False))
         self.search_look_job = None
-        self.search_field = tk.Label(holder, bg=BG, bd=0)
+        self.search_field = tk.Label(holder, bg=BG, bd=0, padx=0, pady=0, highlightthickness=0)
         self.search_var = tk.StringVar()
         self.search = tk.Entry(self.search_field, textvariable=self.search_var, bg=PANEL, fg=TEXT,
                                insertbackground=TEXT, relief="flat", bd=0, highlightthickness=0, font=(FONT, 11))
@@ -6131,7 +6160,7 @@ class Zono:
         self.search_x = Pill(self.search_field, "", self.close_search, kind="quiet", icon="close", h=30, bg=PANEL)
         self.search_field.configure(cursor="xterm")
         self.search_field.bind("<Button-1>", lambda _: self.search.focus_set())
-        self.results_panel = tk.Label(self.main, bg=BG, bd=0)
+        self.results_panel = tk.Label(self.main, bg=BG, bd=0, padx=0, pady=0, highlightthickness=0)
         self.results_inner = tk.Frame(self.results_panel, bg=SIDE)
         self.results_inner.pack(padx=S(2), pady=S(10))
         self.search_var.trace_add("write", lambda *_: self.schedule_suggest())
@@ -6143,27 +6172,29 @@ class Zono:
     def field_width():
         return S(380)
 
-    def backdrop_under(self, x, y, w, h):
-        """What lies under a floating control (in main-area coordinates), so rounded corners blend in."""
-        image = Image.new("RGB", (max(1, w), max(1, h)), BG)
-        hero = getattr(self, "hero_canvas", None)
+    def backdrop_geometry(self):
+        """Map the banner through the outer canvas instead of querying the clipped Tk child window."""
+        hero, scroller = getattr(self, "hero_canvas", None), self.canvas
         try:
-            if hero is not None and hero.winfo_exists() and hero.winfo_ismapped() \
-                    and getattr(hero, "bg_pil", None) is not None:
-                hx = hero.winfo_rootx() - self.main.winfo_rootx()
-                hy = hero.winfo_rooty() - self.main.winfo_rooty()
-                top = self.canvas.winfo_rooty() - self.main.winfo_rooty()
-                art = hero.bg_pil
-                visible_top = max(hy, top)
-                # only cut out the small piece under the control (copying the whole picture made scrolling slow)
-                left, upper = x - hx, max(y, visible_top) - hy
-                right, lower = min(art.width, left + w), min(art.height, y + h - hy)
-                if right > max(0, left) and lower > upper:
-                    piece = art.crop((max(0, left), upper, right, lower)).convert("RGB")
-                    image.paste(piece, (max(0, left) - left, upper + hy - y))
-        except tk.TclError:
-            pass
-        return image
+            if hero is None or not hero.winfo_exists() or not hero.winfo_ismapped():
+                return None
+            picture = getattr(hero, "visible_bg", None)
+            if picture is None:
+                return None
+            vx, vy = scroller.winfo_x(), scroller.winfo_y()
+            cx, cy = scroller.coords(self.viewport)
+            origin = (vx + round(cx - scroller.canvasx(0)) + hero.winfo_x(),
+                      vy + round(cy - scroller.canvasy(0)) + hero.winfo_y())
+            clip = (vx, vy, vx + scroller.winfo_width(), vy + scroller.winfo_height())
+            return picture, origin, clip, getattr(hero, "look_frame", 0), hero.look_token
+        except (tk.TclError, ValueError):
+            return None
+
+    def backdrop_under(self, x, y, w, h, backdrop):
+        if backdrop is None:
+            return Image.new("RGB", (max(1, w), max(1, h)), BG)
+        picture, origin, clip, _, _ = backdrop
+        return ui.floating_backdrop((x, y, w, h), picture, origin, clip)
 
     def hover_search(self, on):
         self.search_button.hover = on
@@ -6171,40 +6202,35 @@ class Zono:
 
     def queue_search_look(self):
         if not getattr(self, "search_look_job", None):
-            # while the page scrolls, draw the round search button once it stops instead of every frame
-            self.search_look_job = self.root.after(120 if self.scrolling() else 16, self.search_look_when_still)
+            self.search_look_job = self.root.after(16, self.paint_queued_search)
 
-    def search_look_when_still(self):
-        if self.scrolling() and not self.search_open:
-            self.search_look_job = self.root.after(60, self.search_look_when_still)
-            return
+    def paint_queued_search(self):
+        self.search_look_job = None
         self.refresh_search_look()
 
     def refresh_search_look(self, field_width=None):
         """Redraw the search button / field / results onto whatever is behind them."""
-        self.search_look_job = None
         if not hasattr(self, "search_button"):
             return
         right = self.main.winfo_width() - S(34)
         if right <= S(100):
             right = max(S(400), self.root.winfo_width() - S(SIDEBAR_W) - S(34))
         top, size = S(22), S(44)
-        hero = getattr(self, "hero_canvas", None)
-        try:
-            under = (hero.winfo_rooty() - self.main.winfo_rooty(), getattr(hero, "look_token", 0)) \
-                if hero is not None and hero.winfo_exists() \
-                and hero.winfo_ismapped() and hero.winfo_rooty() - self.main.winfo_rooty() + hero.winfo_height() > top \
-                else None
-        except tk.TclError:
-            under = None
+        backdrop = self.backdrop_geometry()
+        if backdrop is not None and not self.search_open:
+            picture, (hx, hy), (left, upper, edge, bottom), _, _ = backdrop
+            if (max(right - size, left, hx) >= min(right, edge, hx + picture.width)
+                    or max(top, upper, hy) >= min(top + size, bottom, hy + picture.height)):
+                backdrop = None  # below the banner, scrolling does not change the search button
+        # The picture object itself is mutable during a fade; compare its visible frame and actual geometry.
+        under = backdrop[1:] if backdrop is not None else None
         key = (under, self.search_open, self.search_button.hover, field_width, right,
-               self.results_panel.winfo_manager() if self.search_open else None,
-               getattr(hero, "look_token", 0) if under else None)
+               self.results_panel.winfo_manager() if self.search_open else None, under[-1] if under else None)
         if key == getattr(self, "search_look_key", None) and not self.search_open:
             return
         self.search_look_key = key
         if not self.search_open:
-            base = self.backdrop_under(right - size, top, size, size)
+            base = self.backdrop_under(right - size, top, size, size, backdrop)
             photo = ImageTk.PhotoImage(ui.render_round_button(base, "search", self.search_button.hover))
             self.search_button.configure(image=photo, width=size, height=size)
             self.search_button.photo = photo
@@ -6213,7 +6239,7 @@ class Zono:
         hero_key = key[0], key[-1]
         # typing only changes the results: the field and an equally big panel keep the picture they have
         if getattr(self.search_field, "look", None) != (width, right, hero_key):
-            base = self.backdrop_under(right - width, top, width, size)
+            base = self.backdrop_under(right - width, top, width, size, backdrop)
             photo = ImageTk.PhotoImage(ui.render_card(base, size // 2, PANEL, LINE, "search", S(22)))
             self.search_field.configure(image=photo, width=width, height=size)
             self.search_field.photo, self.search_field.look = photo, (width, right, hero_key)
@@ -6222,7 +6248,7 @@ class Zono:
             panel.update_idletasks()
             w, h = panel.winfo_reqwidth(), panel.winfo_reqheight()
             if getattr(panel, "look", None) != (w, h, right, hero_key):
-                base = self.backdrop_under(right - w, S(74), w, h)
+                base = self.backdrop_under(right - w, S(74), w, h, backdrop)
                 photo = ImageTk.PhotoImage(ui.render_card(base, S(16), SIDE, LINE))
                 panel.configure(image=photo)
                 panel.photo, panel.look = photo, (w, h, right, hero_key)
@@ -6294,6 +6320,31 @@ class Zono:
         if not inside:
             self.close_search()
 
+    def search_kind(self):
+        if self.tab in ("live", "guide"):
+            return "live"
+        return self.tab if self.tab in ("movie", "series") else None
+
+    def search_items(self, text, filters=None):
+        """Use one catalogue scope for the dropdown and the full results page."""
+        kind = self.search_kind()
+        old_kind, previous, cached = self.search_cache
+        if kind == old_kind and previous and text.startswith(previous):
+            pool = cached
+        else:
+            pool = self.search_pool
+        with gc_paused():  # a very broad query can match tens of thousands of cached titles
+            matches = [(title, item) for title, item in pool
+                       if text in title and (kind is None or item.get("kind") == kind)]
+        self.search_cache = (kind, text, matches)
+        if kind == "live":
+            return [item for _, item in matches if self.in_category(item)]
+        filters = vod_filters.normalize(self.preferences.get("vod_filters")) if filters is None else filters
+        return [item for _, item in matches if not filters or vod_filters.matches(item, filters, self.watched)]
+
+    def suggestion_key(self):
+        return self.tab, self.category, self.search_var.get().strip().casefold()
+
     def schedule_suggest(self):
         self.update_search_hint()
         if self.suggest_job:
@@ -6301,24 +6352,22 @@ class Zono:
         self.suggest_job = self.root.after(140, self.update_suggestions)
 
     def update_suggestions(self):
-        self.suggest_job = None
+        if self.suggest_job:
+            self.root.after_cancel(self.suggest_job)
+            self.suggest_job = None
         card, panel = self.results_panel, self.results_inner
         for child in panel.winfo_children():
             child.destroy()
         self.search_rows, self.search_index = [], -1
-        text = self.search_var.get().strip().casefold()
+        self.search_suggestion_key = self.suggestion_key()
+        text = self.search_suggestion_key[-1]
         if not self.search_open or not text:
             card.place_forget()
             return
         groups = {"movie": [], "series": [], "live": []}
-        # Typing one more letter only narrows the previous matches, so scan those instead of the whole library.
-        previous, matches = getattr(self, "search_cache", ("", None))
-        pool = matches if matches is not None and previous and text.startswith(previous) else self.search_pool
-        with gc_paused():  # a list of tens of thousands of matches: no garbage collection halfway, per letter
-            matches = [(title, item) for title, item in pool if text in title]
-        self.search_cache = (text, matches)
+        matches = self.search_items(text)
         total = len(matches)
-        for title, item in matches:
+        for item in matches:
             bucket = groups.get(item.get("kind"))
             if bucket is not None and len(bucket) < 12:
                 bucket.append(item)
@@ -6374,6 +6423,10 @@ class Zono:
         ui.bind_click(row, lambda: self.search_activate(index))
 
     def search_move(self, delta, absolute=False):
+        if self.search_suggestion_key != self.suggestion_key():
+            if absolute:  # an old hovered row must not select a new result
+                return
+            self.update_suggestions()
         if not self.search_rows:
             return
         if 0 <= self.search_index < len(self.search_rows) and self.search_rows[self.search_index].winfo_exists():
@@ -6383,6 +6436,12 @@ class Zono:
             self.search_rows[self.search_index].paint(True)
 
     def search_activate(self, index=None):
+        if not self.search_open:
+            return
+        if self.search_suggestion_key != self.suggestion_key():
+            self.update_suggestions()
+            if index is not None:  # the click targeted a stale row, not a row in the new query
+                return
         index = self.search_index if index is None else index
         if 0 <= index < len(self.search_rows):
             action = self.search_rows[index].activate
@@ -9193,6 +9252,17 @@ def splash(root):
     return cover
 
 
+def first_source_offer(root, legacy):
+    """Recognize pristine app data before this launch creates logs or a default profile."""
+    previous = ("start.log", "running.flag", "profiles.json", "profiles.json.bak", "profiles",
+                "library.json", "library.json.bak", "preferences.json", "health.json", "install.json")
+    try:
+        local = (root / name for name in previous)
+        return not any(path.exists() for path in itertools.chain(local, (legacy, data.backup_path(legacy))))
+    except OSError:
+        return False  # If we cannot inspect the install, don't surprise a returning user.
+
+
 def main():
     global LAUNCHER, STARTED
     STARTED = perf_counter()
@@ -9208,6 +9278,7 @@ def main():
     mutex = claim_single_instance()
     if not mutex:
         return
+    offer_source = first_source_offer(data.ROOT, data.LEGACY)
     try:
         data.ROOT.mkdir(parents=True, exist_ok=True)
         (data.ROOT / "start.log").write_text(f"Zono {VERSION} start {datetime.now():%Y-%m-%d %H:%M:%S}\n", encoding="utf-8")
@@ -9238,11 +9309,14 @@ def main():
     size_window(root)
     cover = splash(root)
     trace("startscherm getoond")
-    Zono(root, data.load_profiles())
+    app = Zono(root, data.load_profiles())
     # Reveal the initial interactive screen at the first idle, without a fixed splash delay.
     def reveal():
         cover.destroy()
         health.timing("start_ms", (perf_counter() - STARTED) * 1000)
+        if offer_source:
+            app.offer_first_source()
+        trace("eerste startcontrole afgerond")
     cover.lift()
     root.after_idle(reveal)
     root.mainloop()

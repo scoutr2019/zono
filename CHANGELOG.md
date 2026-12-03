@@ -1,5 +1,10 @@
 # Wijzigingen
 
+## 2.7.1 (Windows)
+- Het zoekicoon sluit aan op de onderliggende achtergrond zonder donker vierkant.
+- Zoeken vanuit Films, Series of Live-tv toont alleen resultaten uit die categorie. Zoeken vanuit Ontdekken blijft algemeen.
+- Bij de eerste start kun je meteen een IPTV-bron koppelen of kiezen voor ‘Later’.
+
 ## Zono TV 2.5.0 (LG webOS en Android TV)
 - Stel met de afstandsbediening een slaaptimer in: 15, 30, 60 of 90 minuten, of het einde van de huidige aflevering.
 - Live-tv toont de herstelstatus na een onderbreking. Druk op OK of kies ‘Nu opnieuw proberen’ om onmiddellijk opnieuw te verbinden.
