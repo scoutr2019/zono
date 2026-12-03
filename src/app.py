@@ -3724,8 +3724,10 @@ class Zono:
 
     def picture(self, item, loader, wide=False, first=None):
         """`loader(url)` for the title's own picture, then for its spare pictures, until one loads."""
-        generation = getattr(self.worker_scope, "generation", self.source_generation)
-        if generation != self.source_generation:
+        # A caller on the UI thread needs no queue hop; scoped workers must never
+        # remember old artwork under a newly active source.
+        generation = getattr(getattr(self, "worker_scope", None), "generation", None)
+        if generation is not None and generation != self.source_generation:
             return None
         tried = []
         for url in [first, art_url(item, "image")] if first else [art_url(item, "image")]:
@@ -3734,14 +3736,18 @@ class Zono:
                 image = safe(loader, url)
                 if image is not None:
                     return image
-        if generation != self.source_generation:
+        if generation is not None and generation != self.source_generation:
             return None
         for url in self.spare_pictures(item, wide):
             if url not in tried:
                 tried.append(url)
                 image = safe(loader, url)
                 if image is not None:
-                    self.call_soon(lambda u=url: generation == self.source_generation and self.remember_picture(item, u))
+                    if generation is None:
+                        self.remember_picture(item, url)
+                    else:
+                        self.call_soon(lambda u=url: generation == self.source_generation
+                                       and self.remember_picture(item, u))
                     return image
         return None
 
