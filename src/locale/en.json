@@ -663,5 +663,14 @@
  "Uit lijst halen": "Remove from list",
  "Aan lijst toevoegen": "Add to list",
  "Deze kijklijst is vol.": "This watchlist is full.",
- "De spoorkeuze kon niet worden bewaard.": "The track preference could not be saved."
+ "De spoorkeuze kon niet worden bewaard.": "The track preference could not be saved.",
+ "Slaaptimer": "Sleep timer",
+ "Niet ingesteld": "Not set",
+ "Stopt na deze aflevering": "Stops after this episode",
+ "Stopt over ongeveer {} min": "Stops in about {} min",
+ "Slaaptimer ingesteld": "Sleep timer set",
+ "Na deze aflevering": "After this episode",
+ "Slaaptimer annuleren": "Cancel sleep timer",
+ "Slaaptimer geannuleerd": "Sleep timer cancelled",
+ "Slaaptimer: afspelen gestopt": "Sleep timer: playback stopped"
 }

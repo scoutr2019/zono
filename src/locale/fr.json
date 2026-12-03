@@ -663,5 +663,14 @@
  "Uit lijst halen": "Retirer de la liste",
  "Aan lijst toevoegen": "Ajouter à la liste",
  "Deze kijklijst is vol.": "Cette liste est pleine.",
- "De spoorkeuze kon niet worden bewaard.": "La préférence de piste n’a pas pu être enregistrée."
+ "De spoorkeuze kon niet worden bewaard.": "La préférence de piste n’a pas pu être enregistrée.",
+ "Slaaptimer": "Minuterie de veille",
+ "Niet ingesteld": "Non réglée",
+ "Stopt na deze aflevering": "S’arrête après cet épisode",
+ "Stopt over ongeveer {} min": "S’arrête dans environ {} min",
+ "Slaaptimer ingesteld": "Minuterie de veille réglée",
+ "Na deze aflevering": "Après cet épisode",
+ "Slaaptimer annuleren": "Annuler la minuterie",
+ "Slaaptimer geannuleerd": "Minuterie annulée",
+ "Slaaptimer: afspelen gestopt": "Minuterie de veille : lecture arrêtée"
 }

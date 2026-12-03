@@ -663,5 +663,14 @@
  "Uit lijst halen": "Aus Liste entfernen",
  "Aan lijst toevoegen": "Zur Liste hinzufügen",
  "Deze kijklijst is vol.": "Diese Merkliste ist voll.",
- "De spoorkeuze kon niet worden bewaard.": "Die Spurauswahl konnte nicht gespeichert werden."
+ "De spoorkeuze kon niet worden bewaard.": "Die Spurauswahl konnte nicht gespeichert werden.",
+ "Slaaptimer": "Schlaftimer",
+ "Niet ingesteld": "Nicht eingestellt",
+ "Stopt na deze aflevering": "Stoppt nach dieser Folge",
+ "Stopt over ongeveer {} min": "Stoppt in etwa {} Min.",
+ "Slaaptimer ingesteld": "Schlaftimer eingestellt",
+ "Na deze aflevering": "Nach dieser Folge",
+ "Slaaptimer annuleren": "Schlaftimer abbrechen",
+ "Slaaptimer geannuleerd": "Schlaftimer abgebrochen",
+ "Slaaptimer: afspelen gestopt": "Schlaftimer: Wiedergabe beendet"
 }
