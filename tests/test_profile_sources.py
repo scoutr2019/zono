@@ -1,5 +1,6 @@
 """Isolate sources without moving the original profile data."""
 import json
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -48,6 +49,30 @@ class SourceStorage(StorageFixture):
         data.use_profile(self.profile)
         self.assertEqual(data.load()["favorites"]["same"]["title"], "Original")
         self.assertTrue(json.loads((data.STATE.with_name("watchlists.json")).read_text())["legacy"])
+
+    @unittest.skipUnless(os.name == "nt", "Windows DPAPI only")
+    def test_windows_protects_and_restores_each_source_credentials(self):
+        primary = {"kind": "xtream", "server": "http://127.0.0.1:9",
+                   "user": "primary-test", "password": "primary-fixture-secret"}
+        secondary = {"kind": "xtream", "server": "http://127.0.0.1:9",
+                     "user": "secondary-test", "password": "secondary-fixture-secret"}
+        self.profile["sources"] = [{"id": SOURCE_ID, "name": "Second"}]
+        for key, source in ((data.PRIMARY_SOURCE, primary), (SOURCE_ID, secondary)):
+            self.profile["active_source"] = key
+            data.use_profile(self.profile)
+            url = f'{source["server"]}/live/{source["user"]}/{source["password"]}/123.ts'
+            data.save_state({"source": source, "revision": key, "library": [{"id": "123", "url": url}]})
+            raw = data.STATE.read_text(encoding="utf-8")
+            self.assertIn("password_dpapi", raw)
+            self.assertNotIn(source["password"], raw)
+            self.assertNotIn(url, raw)
+
+        for key, source in ((SOURCE_ID, secondary), (data.PRIMARY_SOURCE, primary)):
+            self.profile["active_source"] = key
+            data.use_profile(self.profile)
+            saved = data.load()
+            self.assertEqual(saved["source"], source)
+            self.assertIn(f'/{source["user"]}/{source["password"]}/', saved["library"][0]["url"])
 
     def test_bad_source_ids_are_never_paths(self):
         self.profile.update(sources=[{"id": "..", "name": "bad"}, {"id": SOURCE_ID, "name": "Good"},
