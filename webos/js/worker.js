@@ -71,13 +71,16 @@ function searchKeys(items) {
   return items;
 }
 
-function load(id, source) {
+function load(id, source, scope, quiet) {
   var step = function (kind) { postMessage({ id: id, type: "step", kind: kind }); };
   var done = function (items, guideUrl, marked) {
     if (!marked) searchKeys(items); else searchKeys(items.filter(function (i) { return i.kind !== "live"; }));
     // to the screen first, then stored: storing 100,000+ titles can take a while on a TV
-    send(id, items, { guideUrl: guideUrl || "" });
-    return store("library", items).then(function () { return store("libraryVersion", 7); });
+    if (!scope) send(id, items, { guideUrl: guideUrl || "" });
+    return store(scope + "library", items).then(function () { return store(scope + "libraryVersion", 7); }).then(function () {
+      // A newly added source can be switched away and back immediately; its cache must exist first.
+      if (scope) send(id, items, { guideUrl: guideUrl || "" });
+    });
   };
   if (source.type !== "xtream") {
     step("live");
@@ -105,7 +108,7 @@ function load(id, source) {
   parts[2].catch(function () {});
   return account.then(function () {
     return parts[0].then(function (live) {
-      if (live.length) { searchKeys(live); send(id, live, null, "partial"); }
+      if (live.length) { searchKeys(live); if (!quiet) send(id, live, null, "partial"); }
       step("movie");
       return Promise.all(parts).then(function (lists) {
         var all = lists[0].concat(lists[1], lists[2]);
@@ -118,10 +121,11 @@ function load(id, source) {
 
 // big XMLTV guides stay here: the screen only gets search results and one channel's programmes
 var guides = {}, guideChannels = {};
-function xmltv(id, url, channels) {
+function xmltv(id, url, channels, scope) {
+  var key = scope + "|" + url;
   function ready() { postMessage({ id: id, type: "done", ok: true }); }
-  if (guides[url]) return Promise.resolve(ready());
-  return read("xmltv").then(function (cached) {
+  if (guides[key]) return Promise.resolve(ready());
+  return read(scope + "xmltv").then(function (cached) {
     if (cached && cached.url === url && Date.now() - cached.at < 6 * 3600000) return cached.guide;
     return get(url, 240000, 120 * 1024 * 1024).then(function (text) {
       var guide = Guide.parseXmltv(text, null);
@@ -129,33 +133,37 @@ function xmltv(id, url, channels) {
       var wanted = {};
       channels.forEach(function (c) { var g = Guide.channelFor(guide, c); if (g) wanted[g] = 1; });
       Object.keys(guide.programs).forEach(function (c) { if (!wanted[c]) delete guide.programs[c]; });
-      return store("xmltv", { url: url, at: Date.now(), guide: guide }).then(function () { return guide; });
+      return store(scope + "xmltv", { url: url, at: Date.now(), guide: guide }).then(function () { return guide; });
     });
   }).then(function (guide) {
-    guides = {}; guides[url] = guide; guideChannels[url] = channels;
+    guides[key] = guide; guideChannels[key] = channels;
+    // Keep distinct entries but don't retain an unbounded number of very large guides.
+    var keys = Object.keys(guides);
+    if (keys.length > 3) { delete guides[keys[0]]; delete guideChannels[keys[0]]; }
     ready();
   });
 }
-function guideSearch(id, url, query) {
-  var guide = guides[url];
-  var hits = guide ? Guide.search(guide, guideChannels[url] || [], query) : [];
+function guideSearch(id, url, query, scope) {
+  var key = scope + "|" + url, guide = guides[key];
+  var hits = guide ? Guide.search(guide, guideChannels[key] || [], query) : [];
   postMessage({ id: id, type: "done", ok: !!guide, hits: hits.map(function (h) { return { channel: h.channel.id, program: h.program }; }) });
 }
-function guideChannel(id, url, item) {
-  var guide = guides[url], c = guide && Guide.channelFor(guide, item);
+function guideChannel(id, url, item, scope) {
+  var guide = guides[scope + "|" + url], c = guide && Guide.channelFor(guide, item);
   postMessage({ id: id, type: "done", rows: c ? guide.programs[c] : [] });
 }
 
 onmessage = function (e) {
   var m = e.data;
-  var job = m.type === "load" ? load(m.id, m.source)
+  var scope = typeof m.scope === "string" && /^s\.(?:main|[a-f0-9]{12})\.[a-f0-9]{24}\.$/.test(m.scope) ? m.scope : "";
+  var job = m.type === "load" ? load(m.id, m.source, scope, m.quiet)
     : m.type === "epg" ? json(m.url).then(function (data) { postMessage({ id: m.id, type: "done", rows: Guide.xtreamPrograms(data) }); })
-    : m.type === "cache" ? read("libraryVersion").then(function (version) {
-      return read("library").then(function (items) { send(m.id, items || [], { old: version !== 7 }); });
+    : m.type === "cache" ? read(scope + "libraryVersion").then(function (version) {
+      return read(scope + "library").then(function (items) { send(m.id, items || [], { old: version !== 7 }); });
     })
-    : m.type === "gsearch" ? Promise.resolve(guideSearch(m.id, m.url, m.query))
-    : m.type === "gchan" ? Promise.resolve(guideChannel(m.id, m.url, m.item))
-    : xmltv(m.id, m.url, m.channels || []);
+    : m.type === "gsearch" ? Promise.resolve(guideSearch(m.id, m.url, m.query, scope))
+    : m.type === "gchan" ? Promise.resolve(guideChannel(m.id, m.url, m.item, scope))
+    : xmltv(m.id, m.url, m.channels || [], scope);
   job.catch(function (problem) {
     postMessage({ id: m.id, type: "error", code: (problem && problem.code) || "error", message: (problem && (problem.message || problem.code)) || String(problem) });
   });

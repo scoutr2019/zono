@@ -32,3 +32,16 @@ Discover like Zono for Windows (banner with the top films, greeting, "continue w
 channel numbers with the number keys (0 = previous channel), recently watched channels, film pages, subtitles and audio
 tracks (OpenSubtitles key sent with the phone), profiles with PIN and kids mode, hiding groups, "Report a problem" and
 anonymous daily statistics (can be switched off).
+
+## Zono TV 2.5.0
+
+- In the playback options, set the sleep timer (15, 30, 60 or 90 minutes, or the end of the current episode).
+- Live TV retries when a stream drops and shows a retry button that can be used without waiting.
+- When you return from a title's page, Zono restores your remote focus, scroll position and loaded rows.
+- Discover offers cached Continue Watching before the rest of the library finishes loading.
+- Add up to four additional sources in a profile. Its original source still uses the original data keys.
+  Each additional source has separate local favorites, progress, preferences and reminders; linking devices still uses the original source only.
+- Hardware Play and Pause no longer act as interchangeable toggle buttons.
+
+Run the shared in-browser regression scenarios with `node tests/tv-upgrade.proof.js`
+(`ZONO_ROOT` can point at the unpacked webOS app).

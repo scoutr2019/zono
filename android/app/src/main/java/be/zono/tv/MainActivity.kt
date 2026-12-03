@@ -50,10 +50,12 @@ class MainActivity : ComponentActivity() {
     private lateinit var player: ExoPlayer
     private lateinit var videoBox: AspectRatioFrameLayout
     private val main = Handler(Looper.getMainLooper())
+    private val playback = PlaybackEventGate()
+    private var nextMediaId = 0L
     private var mode = 0 // 0 hidden, 1 small picture (above the page), 2 full screen (behind the page)
     private val ticker = object : Runnable {
         override fun run() {
-            if (player.isPlaying) send("timeupdate")
+            if (playback.isActive && player.isPlaying) send("timeupdate")
             main.postDelayed(this, 500)
         }
     }
@@ -83,20 +85,31 @@ class MainActivity : ComponentActivity() {
         player.setVideoTextureView(texture)
         player.addListener(object : Player.Listener {
             override fun onVideoSizeChanged(size: VideoSize) {
-                if (size.height > 0) videoBox.setAspectRatio(size.width * size.pixelWidthHeightRatio / size.height)
+                if (playback.accepts(player.currentMediaItem?.mediaId) && size.height > 0) {
+                    videoBox.setAspectRatio(size.width * size.pixelWidthHeightRatio / size.height)
+                }
             }
             override fun onPlaybackStateChanged(state: Int) {
                 when (state) {
                     Player.STATE_BUFFERING -> send("waiting")
-                    Player.STATE_READY -> { if (!announced) { announced = true; send("loadedmetadata") }; if (player.playWhenReady) send("playing") }
+                    Player.STATE_READY -> {
+                        if (playback.takeMetadata(player.currentMediaItem?.mediaId)) send("loadedmetadata")
+                    }
                     Player.STATE_ENDED -> send("ended")
                 }
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) send("playing") }
             override fun onPlayerError(error: PlaybackException) {
-                val code = if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) 0 else 4
-                if (code == 0) { player.seekToDefaultPosition(); player.prepare(); return }
-                send("error", code)
+                val mediaId = player.currentMediaItem?.mediaId
+                if (!playback.accepts(mediaId)) return
+                if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW &&
+                    playback.takeLiveSeek(mediaId)) {
+                    // One silent catch-up per load. If it fails again, hand recovery to the shared TV UI.
+                    player.seekToDefaultPosition()
+                    player.prepare()
+                    return
+                }
+                send("error", 4)
             }
         })
 
@@ -136,8 +149,6 @@ class MainActivity : ComponentActivity() {
         main.post(ticker)
     }
 
-    private var announced = false
-
     /** The provider, reached by the app (no browser limits), with the same agent as Zono for Windows. */
     private fun proxy(target: String): WebResourceResponse {
         val headers = mapOf("Access-Control-Allow-Origin" to "*", "Cache-Control" to "no-store")
@@ -169,27 +180,41 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** window.ZonoVideoEvent(type, position s, duration s, paused, code) */
+    /** Reports only events for the open media item; the page also checks the generation on delivery. */
     private fun send(type: String, code: Int = 0) {
+        if (!::web.isInitialized || !playback.accepts(player.currentMediaItem?.mediaId)) return
         val duration = if (player.duration == C.TIME_UNSET || player.isCurrentMediaItemLive) -1.0 else player.duration / 1000.0
         val position = player.currentPosition / 1000.0
         val paused = !player.playWhenReady
-        web.evaluateJavascript("window.ZonoVideoEvent && ZonoVideoEvent('$type', $position, $duration, $paused, $code)", null)
+        web.evaluateJavascript(
+            "window.ZonoVideoEvent && ZonoVideoEvent('$type', $position, $duration, $paused, $code, ${playback.generation})",
+            null
+        )
+    }
+
+    private fun prepareMedia(url: String, generation: Long) {
+        val mediaId = "zono-${++nextMediaId}"
+        playback.open(mediaId, generation)
+        val item = MediaItem.Builder().setMediaId(mediaId).setUri(url)
+        if (url.substringBefore('?').endsWith(".m3u8", true)) item.setMimeType(MimeTypes.APPLICATION_M3U8)
+        player.setMediaItem(item.build())
+        player.prepare()
     }
 
     /** What the page calls. Runs on a background thread: everything goes to the main thread. */
     inner class Bridge {
-        @JavascriptInterface fun load(url: String) = main.post {
-            announced = false
-            val item = MediaItem.Builder().setUri(url)
-            if (url.substringBefore('?').endsWith(".m3u8", true)) item.setMimeType(MimeTypes.APPLICATION_M3U8)
-            player.setMediaItem(item.build())
-            player.prepare()
+        // Keep load(url) available for older cached HTML; generation zero is legacy.
+        @JavascriptInterface fun load(url: String) = main.post { prepareMedia(url, 0) }
+        @JavascriptInterface fun loadTagged(url: String, generation: Long) = main.post { prepareMedia(url, generation) }
+        @JavascriptInterface fun play() = main.post { if (playback.isActive) player.playWhenReady = true }
+        @JavascriptInterface fun pause() = main.post { if (playback.isActive) player.playWhenReady = false }
+        @JavascriptInterface fun seek(ms: Long) = main.post { if (playback.isActive) player.seekTo(ms) }
+        @JavascriptInterface fun stop() = main.post {
+            playback.close()
+            player.playWhenReady = false
+            player.stop()
+            player.clearMediaItems()
         }
-        @JavascriptInterface fun play() = main.post { player.playWhenReady = true }
-        @JavascriptInterface fun pause() = main.post { player.playWhenReady = false }
-        @JavascriptInterface fun seek(ms: Long) = main.post { player.seekTo(ms) }
-        @JavascriptInterface fun stop() = main.post { player.stop(); player.clearMediaItems() }
         @JavascriptInterface fun exit() = main.post { finish() }
         /** Only the zono.be edition updates itself; the Play Store edition gets its updates from Play. */
         @JavascriptInterface fun canUpdate(): Boolean = SelfUpdate.AVAILABLE
@@ -229,7 +254,7 @@ class MainActivity : ComponentActivity() {
             KeyEvent.KEYCODE_BACK -> 461
             KeyEvent.KEYCODE_CHANNEL_UP -> 33
             KeyEvent.KEYCODE_CHANNEL_DOWN -> 34
-            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> 10252
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> 10252
             KeyEvent.KEYCODE_MEDIA_PLAY -> 415
             KeyEvent.KEYCODE_MEDIA_PAUSE -> 19
             KeyEvent.KEYCODE_MEDIA_STOP -> 413
@@ -237,7 +262,7 @@ class MainActivity : ComponentActivity() {
             KeyEvent.KEYCODE_MEDIA_REWIND -> 412
             else -> 0
         }
-        if (code == 0) return super.dispatchKeyEvent(event)
+        if (code == 0 || !::web.isInitialized) return super.dispatchKeyEvent(event)
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             web.evaluateJavascript("window.Zono && Zono.key($code)", null)
         }
@@ -247,7 +272,7 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         player.playWhenReady = false
-        web.evaluateJavascript("window.ZonoVideoEvent && ZonoVideoEvent('pause', ${player.currentPosition / 1000.0}, -1, true, 0)", null)
+        send("pause")
         web.onPause()
     }
 
@@ -258,6 +283,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
+        playback.close()
         player.release()
         web.destroy()
         super.onDestroy()

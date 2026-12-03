@@ -373,9 +373,12 @@ function render() {
 }
 function showVersion() {
   if (!release) return;
-  var bytes = release[device === "android" ? "apk" : "ipk"];
-  var when = new Date(release.date + "T12:00:00").toLocaleDateString(LOCALE[lang], { day: "numeric", month: "long", year: "numeric" });
-  document.getElementById("version").textContent = T[lang].version + " " + release.version + " · " + when + (bytes ? " · " + (bytes / 1048576).toFixed(1) + " MB" : "");
+  var lg = device === "lg";
+  var bytes = release[lg ? "ipk" : "apk"];
+  var version = (lg && release.lgVersion) || release.version;
+  var date = (lg && release.lgDate) || release.date;
+  var when = new Date(date + "T12:00:00").toLocaleDateString(LOCALE[lang], { day: "numeric", month: "long", year: "numeric" });
+  document.getElementById("version").textContent = T[lang].version + " " + version + " · " + when + (bytes ? " · " + (bytes / 1048576).toFixed(1) + " MB" : "");
 }
 document.querySelectorAll("[data-device]").forEach(function (b) { b.onclick = function () {
   device = b.getAttribute("data-device"); history.replaceState(null, "", "#" + device); render();

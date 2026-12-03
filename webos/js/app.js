@@ -2,7 +2,7 @@
 // Written for the browser inside webOS 4 and newer (no async/await, no optional chaining).
 (function () {
   "use strict";
-  var VERSION = "2.4.5";
+  var VERSION = "2.5.0";
   var KEY = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, OK: 13, BACK: 461, BACKSPACE: 8, ESC: 27, CH_UP: 33, CH_DOWN: 34,
     PLAY: 415, PAUSE: 19, PLAY_PAUSE: 10252, STOP: 413, FF: 417, RW: 412 };
   var API = window.ZONO_API || "https://zono.be/api";
@@ -57,8 +57,19 @@
     try { if (value === null) localStorage.removeItem("zono." + key); else localStorage.setItem("zono." + key, JSON.stringify(value)); } catch (e) { /* full */ }
   }
   // per profile: favourites, progress, recent channels, reminders, hidden groups (the first profile uses the plain keys)
-  var profileId = load("profile", "main");
-  function pkey(k) { return profileId === "main" ? k : "p." + profileId + "." + k; }
+  var profileId = load("profile", "main"), sourceId = "primary", sourceRound = 0, refreshRound = 0, startRound = 0;
+  function catalogueScope(id) { return id === "primary" ? "" : "s." + profileId + "." + id + "."; }
+  function pkey(k) { return sourceId === "primary" ? (profileId === "main" ? k : "p." + profileId + "." + k) : catalogueScope(sourceId) + k; }
+  function sourceRows(id) {
+    var rows = load("sources." + id, []);
+    if (!Array.isArray(rows)) return [];
+    return rows.filter(function (x) { return x && /^[a-f0-9]{24}$/.test(x.id) && typeof x.name === "string" && x.name && x.source &&
+      (x.source.type === "xtream" || x.source.type === "m3u"); }).slice(0, 4);
+  }
+  function selectedSource(id) {
+    var active = load("sourceActive." + id, "primary");
+    return sourceRows(id).filter(function (e) { return e.id === active; })[0] || { id: "primary", source: load("source", null) };
+  }
   function pload(k, fallback) { return load(pkey(k), fallback); }
   function psave(k, value) { save(pkey(k), value); }
 
@@ -163,10 +174,12 @@
     });
   }
   /** The whole library from the provider (read and stored by the worker). */
-  function fetchLibrary(source, step, onPartial) {
-    return work({ type: "load", source: source }, step, onPartial).then(function (m) {
-      if (source.type !== "xtream") save("guideUrl", m.guideUrl || "");
-      save("refreshedAt", Date.now());
+  function fetchLibrary(source, step, onPartial, scope, keep) {
+    return work({ type: "load", source: source, scope: scope || "", quiet: !onPartial }, step, onPartial).then(function (m) {
+      if (!keep || keep()) {
+        if (source.type !== "xtream") save((scope || "") + "guideUrl", m.guideUrl || "");
+        save((scope || "") + "refreshedAt", Date.now());
+      }
       return m.items;
     }, function (m) {
       if (m.code === "login") throw loginError();
@@ -212,6 +225,7 @@
   function loadProfileData() {
     profileId = load("profile", "main");
     profileId = currentProfile().id;
+    var picked = selectedSource(profileId); sourceId = picked.id; S.source = picked.source;
     var sid = Catalog.shortId;
     S.progress = pload("progress", []).map(function (p) { p.item.id = sid(p.item.id); return p; });
     S.favorites = pload("favorites", []).map(sid);
@@ -249,20 +263,22 @@
   }
 
   function refresh(source, quiet) {
-    var began = Date.now();
+    var began = Date.now(), scope = catalogueScope(sourceId), round = ++refreshRound, context = sourceRound;
+    function keep() { return context === sourceRound && round === refreshRound; }
     S.loading = !quiet; S.error = ""; S.step = "";
     if (!quiet) render();
     var shownEarly = false;
     // the channels come first: show them at once (films and series follow a little later)
     function early(live) {
-      if (quiet || !live.length) return;
+      if (!keep() || quiet || !live.length) return;
       shownEarly = true;
       S.items = live; buildShelves(); S.loading = false; S.more = true;
       if (!S.source) { S.source = source; save("source", source); stopPairing(); S.choosing = needsChoice(); }
       log("channels shown after " + Math.round((Date.now() - began) / 1000) + " s");
       render();
     }
-    return fetchLibrary(source, function (kind) { S.step = kind; if (!quiet && !shownEarly) render(); }, early).then(function (items) {
+    return fetchLibrary(source, function (kind) { if (keep()) { S.step = kind; if (!quiet && !shownEarly) render(); } }, quiet ? null : early, scope, keep).then(function (items) {
+      if (!keep()) return false;
       S.loading = false; S.more = false;
       var same = quiet && S.items.length === items.length && S.items.length && S.items[0].id === items[0].id && S.items[S.items.length - 1].id === items[items.length - 1].id;
       S.items = items;
@@ -274,6 +290,7 @@
       syncSoon(1500);
       return true;
     }, function (problem) {
+      if (!keep()) return false;
       S.loading = false; S.more = false;
       log("library: " + (problem.message || problem));
       if (!quiet) S.error = problem.login ? T("error_login") : String(problem.message || problem).indexOf(T("error_empty")) === 0
@@ -298,25 +315,26 @@
 
   function needsChoice() { var list = profiles(); return list.length > 1 || !!list[0].pin; }
 
-  function start() {
-    S.choosing = !!S.source && needsChoice();
-    if (!S.source) return render();
+  function loadCatalogue() {
+    var source = S.source, scope = catalogueScope(sourceId), context = sourceRound, round = ++startRound;
+    function keep() { return context === sourceRound && round === startRound; }
+    if (!source) return render();
     S.loading = true; render();
     var cacheOld = false;
-    work({ type: "cache" }).then(function (m) { cacheOld = m.old; return m.items; }, function () { return []; }).then(function (items) {
+    work({ type: "cache", scope: scope }).then(function (m) { cacheOld = m.old; return m.items; }, function () { return []; }).then(function (items) {
+      if (!keep()) return;
       if (items && items.length) {
         S.items = items;
         setTimeout(function () {
-          buildShelves();
-          S.loading = false;
-          setTimeout(render, 0);
-          syncSoon(2500);
+          if (!keep()) return;
+          buildShelves(); S.loading = false; render(); syncSoon(2500);
         }, 0);
-        var old = cacheOld, due = Date.now() - load("refreshedAt", 0) > 6 * 3600000;
-        if (old || due) setTimeout(function () { refresh(S.source, true); }, old ? 500 : 15000);
-      } else refresh(S.source, false);
+        var old = cacheOld, due = Date.now() - load(scope + "refreshedAt", 0) > 6 * 3600000;
+        if (old || due) setTimeout(function () { if (keep() && S.source) refresh(S.source, true); }, old ? 500 : 15000);
+      } else refresh(source, false);
     });
   }
+  function start() { S.choosing = !!S.source && needsChoice(); return loadCatalogue(); }
 
   function saveProgress(item, pos, dur) {
     if (item.kind === "catchup") return;
@@ -351,7 +369,7 @@
   var DEVICE = window.ZonoAndroid ? "android" : "lg";
   var SYNC_API = window.ZONO_SYNC_API || API + "/sync.php";
   var syncTimer = null, syncBusy = false, syncAgain = false;
-  function syncOn() { return load("sync", true) !== false; }
+  function syncOn() { return sourceId === "primary" && load("sync", true) !== false; }
   function syncSecret() {
     var code = load("syncCode", "");
     return code ? Sync.linkSecret(code) : Sync.secretFor(S.source);
@@ -440,7 +458,9 @@
     if (!secret) return Promise.resolve(false);
     if (syncBusy) { syncAgain = true; return Promise.resolve(false); }
     syncBusy = true;
+    var context = sourceRound;
     return Sync.exchange(SYNC_API, secret, syncLocal(), syncRequest).then(function (merged) {
+      if (context !== sourceRound) return false;
       var changed = syncApply(merged);
       save("syncAt", Date.now());
       if (changed && !playerOpen() && !sheetOpen() && S.page === "discover" && !S.loading) { var k = currentKey(); render(); restoreFocus(k); }
@@ -462,40 +482,47 @@
   /** Programmes of a channel: Xtream asks the provider (short = now and next, full = also the past for catch-up);
    *  M3U uses the playlist's XMLTV guide. */
   function programsFor(item, full) {
-    var cached = epgCache[item.id];
+    if (!S.source) return Promise.resolve([]);
+    var cache = epgCache, cached = cache[item.id];
     if (cached && Date.now() - cached.at < 10 * 60000 && (cached.full || !full)) return Promise.resolve(cached.rows);
     if (S.source.type === "xtream" && item.sid) {
       var url = Catalog.apiUrl(S.source, full ? "get_simple_data_table" : "get_short_epg", full ? { stream_id: item.sid } : { stream_id: item.sid, limit: "8" });
       return work({ type: "epg", url: url }).then(function (m) {
         var rows = m.rows || [];
+        if (cache !== epgCache) return [];
         if (!rows.length && full) return programsFor(item, false);
-        epgCache[item.id] = { at: Date.now(), full: full, rows: rows };
-        var keys = Object.keys(epgCache);
-        if (keys.length > 400) keys.slice(0, keys.length - 300).forEach(function (k) { delete epgCache[k]; });
+        cache[item.id] = { at: Date.now(), full: full, rows: rows };
+        var keys = Object.keys(cache);
+        if (keys.length > 400) keys.slice(0, keys.length - 300).forEach(function (k) { delete cache[k]; });
         return rows;
-      }, function () { return xmltvRows(item); });
+      }, function () { return cache === epgCache ? xmltvRows(item) : []; });
     }
     return xmltvRows(item);
   }
   function xmltvRows(item) {
+    var scope = catalogueScope(sourceId);
     return loadXmltv(false).then(function (url) {
       if (!url) return [];
-      return work({ type: "gchan", url: url, item: { epg: item.epg, tvgName: item.tvgName, title: item.title } }).then(function (m) { return m.rows || []; });
+      return work({ type: "gchan", url: url, scope: scope, item: { epg: item.epg, tvgName: item.tvgName, title: item.title } }).then(function (m) { return m.rows || []; });
     });
   }
   /** The XMLTV guide (the playlist's own for M3U, or for searching the provider's whole guide). It is kept in the
    *  worker; this returns its link once it is ready there, or "" when there is none. */
   function loadXmltv(forSearch) {
-    var url = S.source.type === "xtream" ? (forSearch ? Catalog.xmltvUrl(S.source) : "") : load("guideUrl", "");
+    if (!S.source) return Promise.resolve("");
+    var scope = catalogueScope(sourceId), state = xmltv;
+    var url = S.source.type === "xtream" ? (forSearch ? Catalog.xmltvUrl(S.source) : "") : load(scope + "guideUrl", "");
     if (!url) return Promise.resolve("");
     if (xmltv.url === url && xmltv.state === "ready") return Promise.resolve(url);
     if (xmltv.url === url && xmltv.promise) return xmltv.promise;
     if (/\.gz(\?|$)/i.test(url)) { xmltv.state = "failed"; return Promise.resolve(""); }
     xmltv.url = url; xmltv.state = "loading";
     var channels = S.shelves.live.map(function (c) { return { id: c.id, epg: c.epg, tvgName: c.tvgName, title: c.title }; });
-    xmltv.promise = work({ type: "xmltv", url: url, channels: channels }).then(function () {
+    xmltv.promise = work({ type: "xmltv", url: url, channels: channels, scope: scope }).then(function () {
+      if (state !== xmltv) return "";
       xmltv.state = "ready"; return url;
     }, function (m) {
+      if (state !== xmltv) return "";
       log("guide: " + (m.message || m.code));
       xmltv.state = m.code === "big" ? "big" : "failed"; xmltv.promise = null;
       return "";
@@ -887,10 +914,17 @@
         else toast(T("pin_wrong"));
       });
     }
+    var before = catalogueScope(sourceId), oldProfile = profileId;
     save("profile", p.id);
     loadProfileData();
+    if (catalogueScope(sourceId) !== before) return resetSourceView();
+    if (oldProfile !== profileId) {
+      sourceRound++;
+      if (S.loading || S.more) return resetSourceView();
+    }
     buildShelves();
     S.choosing = false; S.page = "discover"; S.series = S.detail = S.guideFor = null;
+    returnPoint = pendingSearchPoint = null; query = "";
     render();
     focusFirst(".main");
     syncSoon(800);
@@ -919,7 +953,10 @@
     if (S.guideFor) main.appendChild(channelGuideScreen(S.guideFor));
     else if (S.detail) main.appendChild(detailScreen(S.detail));
     else if (S.series) main.appendChild(seriesScreen(S.series));
-    else if (!S.shelves.all.length && S.page !== "settings") main.appendChild(loadingScreen());
+    else if (!S.shelves.all.length && S.page !== "settings") {
+      var cached = S.page === "discover" && S.loading ? continueShelf(true) : null;
+      main.appendChild(cached ? h("div", { cls: "scroll-y" }, [h("div", { cls: "page continue-first" }, [cached, loadingScreen()])]) : loadingScreen());
+    }
     else main.appendChild(({ discover: discoverScreen, search: searchScreen, live: liveScreen, guide: tvGuideScreen, movies: moviesScreen, series: seriesListScreen, settings: settingsScreen })[S.page]());
     return h("div", { cls: "home" }, [menu, main]);
   }
@@ -937,9 +974,9 @@
     if (item.kind === "live") return playChannel(item, list);
     play(list || [item], list ? index : 0);
   }
-  function openSeries(item) { S.series = item; S.detail = null; render(); focusFirst(".eps"); }
-  function openDetail(item) { S.detail = item; render(); focusFirst(".detail .btn"); }
-  function openGuide(item) { S.guideFor = item; render(); focusFirst(".guide-list"); }
+  function openSeries(item) { returnPoint = navigationPoint(); S.series = item; S.detail = null; render(); focusFirst(".eps"); }
+  function openDetail(item) { returnPoint = navigationPoint(); S.detail = item; render(); focusFirst(".detail .btn"); }
+  function openGuide(item) { returnPoint = navigationPoint(); S.guideFor = item; render(); focusFirst(".guide-list"); }
   function playChannel(item, list) {
     list = list && list.length ? list : S.shelves.live;
     var index = list.indexOf(item);
@@ -958,6 +995,7 @@
   function vodInfo(item) {
     if (hero.info[item.id]) return Promise.resolve(hero.info[item.id]);
     if (!S.source || S.source.type !== "xtream" || !item.sid) return Promise.resolve({});
+    var cache = hero.info;
     var action = item.kind === "series" ? "get_series_info" : "get_vod_info";
     var extra = item.kind === "series" ? { series_id: item.sid } : { vod_id: item.sid };
     return json(Catalog.apiUrl(S.source, action, extra)).then(function (data) {
@@ -967,9 +1005,10 @@
       var info = { plot: i.plot || i.description || "", genre: String(i.genre || "").split(/[,/]/)[0].trim(), year: /^\d{4}$/.test(year) ? year : "",
         duration: i.duration || (i.episode_run_time ? i.episode_run_time + " min" : ""), backdrop: typeof backdrop === "string" ? backdrop : "",
         cast: i.cast || i.actors || "", director: i.director || "", rating: parseFloat(i.rating) || 0, cover: i.movie_image || i.cover || "" };
-      hero.info[item.id] = info;
+      if (cache !== hero.info) return {};
+      cache[item.id] = info;
       return info;
-    }, function () { hero.info[item.id] = {}; return {}; });
+    }, function () { cache[item.id] = {}; return {}; });
   }
   function metaLine(item, info) {
     var parts = [];
@@ -1065,18 +1104,23 @@
       h("div", { cls: "cont-text" }, [h("div", { cls: "cont-label", text: T("continue_channel") }), h("div", { cls: "cont-title", text: channel.title }), now]),
       h("div", { cls: "btn primary cont-btn" }, [icon("play", "icon"), h("span", { text: T("continue_btn") })])]);
   }
+  function continueShelf(early) {
+    var pRows = S.progress.filter(function (p) {
+      // A children's profile only resumes after its category/adult rules are fully available.
+      return early ? !currentProfile().kids : visible(find(p.item.id) || p.item);
+    });
+    if (!pRows.length) return null;
+    return shelf(T("continue_watching"), pRows.map(function (p) {
+      var sub = p.item.kind === "episode" ? T("season", p.item.group) : "";
+      var elsewhere = p.from && p.from !== DEVICE ? T(p.from === "pc" ? "from_pc" : "from_tv") : "";
+      return wide(p.item, function () { play([p.item], 0); }, { progress: p.dur ? p.pos / p.dur : 0, sub: [sub, elsewhere].filter(Boolean).join(" · ") });
+    }));
+  }
   function discoverScreen() {
-    var sh = S.shelves, rows = [];
-    rows.push(h("div", { cls: "greet" }, [h("h1", { text: greeting() }), h("div", { cls: "hint", text: T("favorites_hint") })]));
+    var sh = S.shelves, rows = [], recentViewing = continueShelf(false);
+    var hello = h("div", { cls: "greet" }, [h("h1", { text: greeting() }), h("div", { cls: "hint", text: T("favorites_hint") })]);
+    if (!recentViewing) rows.push(hello);
     var cont = lastChannelCard(); if (cont) rows.push(cont);
-    if (S.progress.length) {
-      var items = S.progress.map(function (p) { return p.item; });
-      rows.push(shelf(T("continue_watching"), S.progress.map(function (p, i) {
-        var sub = p.item.kind === "episode" ? T("season", p.item.group) : "";
-        var elsewhere = p.from && p.from !== DEVICE ? T(p.from === "pc" ? "from_pc" : "from_tv") : "";
-        return wide(p.item, function () { play(items, i); }, { progress: p.dur ? p.pos / p.dur : 0, sub: [sub, elsewhere].filter(Boolean).join(" · ") });
-      })));
-    }
     var favs = S.favorites.map(find).filter(visible);
     if (favs.length) {
       var favLive = favs.filter(function (x) { return x.kind === "live"; });
@@ -1096,7 +1140,9 @@
       var first = sh.live.slice(0, 30);
       rows.push(shelf(T("nav_live"), first.map(function (c) { return wide(c, function () { playChannel(c, first); }); })));
     }
-    return h("div", { cls: "scroll-y" }, [heroBlock(), h("div", { cls: "page" }, rows)]);
+    // Render the cached shelf before the artwork-heavy hero/recommendation rows.
+    return h("div", { cls: "scroll-y" }, [recentViewing ? h("div", { cls: "page continue-first" }, [hello, recentViewing]) : null,
+      heroBlock(), rows.length ? h("div", { cls: "page" }, rows) : null]);
   }
 
   // ---- live tv: groups, channels, what's on
@@ -1401,10 +1447,10 @@
     var list = episodeCache[series.id];
     if (list === undefined) {
       eps.appendChild(h("div", { cls: "spinner" }));
-      episodeCache[series.id] = null;
-      json(Catalog.apiUrl(S.source, "get_series_info", { series_id: series.sid })).then(function (data) {
-        episodeCache[series.id] = Catalog.episodes(data, S.source);
-      }, function () { episodeCache[series.id] = "failed"; }).then(function () {
+      var cache = episodeCache, source = S.source; cache[series.id] = null;
+      json(Catalog.apiUrl(source, "get_series_info", { series_id: series.sid })).then(function (data) {
+        cache[series.id] = Catalog.episodes(data, source);
+      }, function () { cache[series.id] = "failed"; }).then(function () {
         if (S.series === series) { render(); focusFirst(".eps"); }
       });
     } else if (list === null) {
@@ -1487,16 +1533,17 @@
         var more = counts[kind] > best.length ? T("search_more", counts[kind]) : String(counts[kind]);
         results.appendChild(shelf(T(pair[1]), cards, more));
       });
+      if (pendingSearchPoint) setTimeout(function () { if (document.body.contains(results) && restoreNavigation(pendingSearchPoint)) pendingSearchPoint = null; }, 0);
       var found_ = any;
       if (query.trim().length >= 3) {
         var tv = h("div", { cls: "search-tv" }, [h("h2", { text: T("on_tv") })]);
         results.appendChild(tv);
         var status = h("div", { cls: "empty", text: T("guide_loading") });
         tv.appendChild(status);
-        var asked = query;
+        var asked = query, scope = catalogueScope(sourceId);
         loadXmltv(true).then(function (url) {
           if (!url) return { ok: false, hits: [] };
-          return work({ type: "gsearch", url: url, query: asked });
+          return work({ type: "gsearch", url: url, query: asked, scope: scope });
         }).then(function (answer) {
           if (asked !== query) return;
           var hits = (answer.hits || []).map(function (h) { return { channel: find(h.channel), program: h.program }; }).filter(function (h) { return h.channel; });
@@ -1511,6 +1558,92 @@
     }
     fill();
     return h("div", { cls: "scroll-y" }, [h("div", { cls: "page" }, [field, results])]);
+  }
+
+  function resetSourceView(items) {
+    sourceRound++; clearTimeout(syncTimer); clearTimeout(searchTimer);
+    stopMini();
+    epgCache = {}; xmltv = { state: "off" }; episodeCache = {}; season = {}; hero.info = {}; hero.index = 0;
+    TVG.group = "\u0000all"; TVG.day = 0; TVG.offset = null; TVG.jump = null; liveGroup = null; gridGroup = { movies: "\u0000all", series: "\u0000all" };
+    S.error = S.step = ""; S.more = S.loading = S.choosing = false;
+    S.items = items || []; S.page = "discover"; S.series = S.detail = S.guideFor = null;
+    returnPoint = pendingSearchPoint = null; query = ""; buildShelves();
+    if (items) { render(); focusFirst(".main"); }
+    else loadCatalogue();
+  }
+  function removeSourceData(scope) {
+    ["library", "libraryVersion", "xmltv"].forEach(function (k) { db.put(scope + k, undefined); });
+    ["favorites", "progress", "recent", "reminders", "hidden", "countries", "last", "lastT", "syncDone", "syncFav", "guideUrl", "refreshedAt"]
+      .forEach(function (key) { save(scope + key, null); });
+  }
+  function selectSource(id, items) {
+    if (currentProfile().kids) return;
+    if (id === sourceId) return closeSheet();
+    if (playerOpen()) closePlayer();
+    closeSheet();
+    save("sourceActive." + profileId, id);
+    loadProfileData();
+    resetSourceView(items);
+  }
+  function sourceManager() {
+    if (currentProfile().kids) return;
+    var rows = sourceRows(profileId), first = { id: "primary", name: T("source_primary") };
+    var items = [first].concat(rows).map(function (row) {
+      return { label: row.name, sel: row.id === sourceId, go: function () { selectSource(row.id); } };
+    });
+    if (rows.length < 4) items.push({ label: "+ " + T("source_add"), go: function () { closeSheet(); newSourceSheet(); } });
+    if (sourceId !== "primary") items.push({ label: T("delete"), go: function () {
+      closeSheet();
+      sheet({ title: T("source_remove"), items: [{ label: T("cancel"), go: closeSheet }, { label: T("delete"), go: function () {
+        var scope = catalogueScope(sourceId), id = sourceId;
+        save("sources." + profileId, sourceRows(profileId).filter(function (e) { return e.id !== id; }));
+        selectSource("primary");
+        // Only this source's private local data; the original source and profile survive.
+        removeSourceData(scope);
+      } }] });
+    } });
+    sheet({ title: T("sources"), text: T("source_local"), items: items });
+  }
+  function newSourceSheet() {
+    var owner = profileId, context = sourceRound, saved = false, busy = false, open = true;
+    var data = { type: "m3u" }, name = "";
+    function show() {
+      var issue = h("div", { cls: "hint", "data-key": "source-status" });
+      var fields = [input(name, T("source_name"), function (v) { name = v; }, { key: "source-name" })];
+      (data.type === "m3u" ? [["m3u", "field_m3u"]] : [["server", "field_server"], ["user", "field_user"], ["password", "field_password"]]).forEach(function (f) {
+        fields.push(input(data[f[0]], T(f[1]), function (v) { data[f[0]] = v; },
+          { key: "source-" + f[0], type: f[0] === "password" ? "password" : "text" }));
+      });
+      var choices = h("div", { cls: "scroll-x", style: "padding:8px" }, ["m3u", "xtream"].map(function (type) {
+        return pill(T("tab_" + type), data.type === type, function () { if (!busy) { data.type = type; show(); } }, "source-type-" + type);
+      }));
+      sheet({ title: T("source_add"), wide: true, content: [choices].concat(fields, [issue]), items: [
+        { label: T("connect"), key: "source-connect", go: function () {
+          if (busy) return;
+          var label = name.trim().slice(0, 40);
+          var source = data.type === "m3u" ? { type: "m3u", m3u: (data.m3u || "").trim() } :
+            { type: "xtream", server: (data.server || "").trim(), user: (data.user || "").trim(), password: data.password || "" };
+          if (!label || !(source.type === "m3u" ? /^https?:\/\//i.test(source.m3u) : source.server && source.user && source.password)) {
+            issue.textContent = T("source_add_required"); return;
+          }
+          if (sourceRows(owner).length >= 4) return;
+          busy = true; issue.textContent = T("loading");
+          var id = hexId(12), scope = catalogueScope(id);
+          function keep() { return open && sourceRound === context && profileId === owner; }
+          fetchLibrary(source, null, null, scope, keep).then(function (items) {
+            if (!keep()) { removeSourceData(scope); return; }
+            var rows = sourceRows(owner);
+            if (rows.length >= 4) { busy = false; removeSourceData(scope); return; }
+            rows.push({ id: id, name: label, source: source });
+            save("sources." + owner, rows); saved = true;
+            selectSource(id, items); toast(T("source_added"));
+          }, function (problem) {
+            if (keep()) { busy = false; issue.textContent = problem.login ? T("error_login") : T("error_connect", problem.message || "?"); }
+          });
+        } }, { label: T("cancel"), go: closeSheet }],
+        onClose: function () { open = false; if (!saved) busy = false; } });
+    }
+    show();
   }
 
   // ---- settings
@@ -1548,21 +1681,22 @@
       parts.push(rowItem(T("hidden_groups"), hiddenSheet, { trail: String(S.hidden.length), key: "hidden" }));
       parts.push(h("h2", { text: T("account"), style: "margin-top:44px" }));
       parts.push(h("div", { cls: "empty", text: where }));
+      var activeSource = selectedSource(profileId);
+      parts.push(rowItem(T("sources"), sourceManager, { trail: activeSource.name || T("source_primary"), key: "sources" }));
       parts.push(rowItem(T("refresh"), function () {
         toast(T("loading"));
         refresh(S.source, true).then(function (ok) { toast(ok ? T("library_updated") : T("error_connect", "")); });
       }, { key: "refresh" }));
-      parts.push(rowItem(T("logout"), function () {
+      if (sourceId === "primary") parts.push(rowItem(T("logout"), function () {
         sheet({ title: T("logout") + "?", items: [{ label: T("logout"), go: function () {
           closeSheet();
           S.source = null; save("source", null); save("guideUrl", null);
-          S.items = []; buildShelves(); S.page = "discover"; db.put("library", undefined); db.put("xmltv", undefined); epgCache = {}; xmltv = { state: "off" };
-          render();
+          db.put("library", undefined); db.put("xmltv", undefined); resetSourceView();
         } }, { label: T("cancel"), go: closeSheet }] });
       }, { key: "logout" }));
     }
-    parts.push(h("h2", { text: T("sync_title"), style: "margin-top:44px" }));
-    parts.push(rowItem(T("sync_row"), function () { save("sync", !syncOn()); render(); if (syncOn()) syncNow(); },
+    if (sourceId === "primary") parts.push(h("h2", { text: T("sync_title"), style: "margin-top:44px" }));
+    if (sourceId === "primary") parts.push(rowItem(T("sync_row"), function () { save("sync", !syncOn()); render(); if (syncOn()) syncNow(); },
       { trail: T(syncOn() ? "on" : "off"), sub: T(load("syncCode", "") ? "sync_text_code" : "sync_text"), key: "sync" }));
     if (syncOn()) parts.push(rowItem(T("sync_code"), syncCodeSheet, { trail: load("syncCode", "") || T("sync_auto"), key: "synccode" }));
     parts.push(h("h2", { text: T("privacy"), style: "margin-top:44px" }));
@@ -1647,8 +1781,12 @@
     if (profiles().length > 1 && p.id !== "main") items.push({ label: T("delete"), go: function () {
       saveProfiles(profiles().filter(function (x) { return x.id !== p.id; }));
       ["progress", "favorites", "recent", "reminders", "hidden"].forEach(function (k) { save("p." + p.id + "." + k, null); });
-      if (p.id === profileId) { save("profile", "main"); loadProfileData(); buildShelves(); }
-      closeSheet(); render();
+      sourceRows(p.id).forEach(function (row) { removeSourceData("s." + p.id + "." + row.id + "."); });
+      save("sources." + p.id, null); save("sourceActive." + p.id, null);
+      closeSheet();
+      if (p.id === profileId) {
+        save("profile", "main"); loadProfileData(); resetSourceView();
+      } else render();
     } });
     items.push({ label: T("close"), go: closeSheet });
     sheet({ title: p.name || T("profile_default"), items: items });
@@ -1765,6 +1903,48 @@
       focus(sel);
     }
   }
+  // Keep the actual remote focus and all relevant scroll positions, including already-drawn lazy rows.
+  var returnPoint = null, pendingSearchPoint = null;
+  function navigationPoint() {
+    var main = app.querySelector(".main"), active = document.activeElement;
+    if (!main || !main.contains(active)) return null;
+    var scrollers = main.querySelectorAll(".scroll-x, .scroll-y");
+    var lazy = main.querySelectorAll(".grid, .tvg-body, .channels");
+    var same = currentKey() && Array.prototype.filter.call(main.querySelectorAll("[data-key]"), function (el) {
+      return el.getAttribute("data-key") === currentKey();
+    });
+    return { page: S.page, key: currentKey(), occurrence: same ? same.indexOf(active) : 0,
+      scroll: Array.prototype.map.call(scrollers, function (e) { return [e.scrollLeft, e.scrollTop]; }),
+      drawn: Array.prototype.map.call(lazy, function (e) { return e._more ? e.children.length : 0; }) };
+  }
+  function restoreNavigation(point) {
+    var main = app.querySelector(".main");
+    if (!point || point.page !== S.page || !main) return false;
+    Array.prototype.forEach.call(main.querySelectorAll(".grid, .tvg-body, .channels"), function (e, i) {
+      while (e._more && e.children.length < (point.drawn[i] || 0)) {
+        var before = e.children.length; e._more(); if (e.children.length === before) break;
+      }
+    });
+    var found = null, n = 0;
+    Array.prototype.some.call(main.querySelectorAll("[data-key]"), function (e) {
+      if (e.getAttribute("data-key") !== point.key || n++ < point.occurrence) return false;
+      found = e; return true;
+    });
+    if (found) {
+      try { found.focus({ preventScroll: true }); } catch (e) { found.focus(); }
+    }
+    Array.prototype.forEach.call(main.querySelectorAll(".scroll-x, .scroll-y"), function (e, i) {
+      if (point.scroll[i]) { e.scrollLeft = point.scroll[i][0]; e.scrollTop = point.scroll[i][1]; }
+    });
+    return !!found;
+  }
+  function leaveDetail() {
+    var point = returnPoint; returnPoint = null;
+    if (S.page === "search") pendingSearchPoint = point;
+    render();
+    if (restoreNavigation(point)) pendingSearchPoint = null;
+  }
+
   function focusFirst(selector) {
     var scope = app.querySelector(selector);
     var first = scope && (scope.classList.contains("f") ? scope : scope.querySelector(".f.sel") || focusables(scope)[0]);
@@ -1819,9 +1999,9 @@
   function back() {
     var a = document.activeElement;
     if (a && a.tagName === "INPUT") { lastInput = a; a.blur(); return; } // closes the TV keyboard; arrows go on from the field
-    if (S.guideFor) { S.guideFor = null; render(); return; }
-    if (S.detail) { S.detail = null; render(); return; }
-    if (S.series) { S.series = null; render(); return; }
+    if (S.guideFor) { S.guideFor = null; leaveDetail(); return; }
+    if (S.detail) { S.detail = null; leaveDetail(); return; }
+    if (S.series) { S.series = null; leaveDetail(); return; }
     if (S.source && !S.choosing && S.page !== "discover") { S.page = "discover"; render(); focusFirst(".menu .sel"); return; }
     // the first screen: ask before closing (what LG and Google ask of TV apps)
     sheet({ title: T("exit_q"), items: [
@@ -1892,13 +2072,21 @@
     if (a && a === okTarget && a._go && a.tagName !== "INPUT") { okTarget = null; a._go(); }
     okTarget = null;
   });
-  document.addEventListener("mouseover", function (e) {
+  // Moving focus with the remote scrolls/rebuilds cards under a stationary Magic Remote cursor.
+  // A synthetic hover from that layout change must not take the remote's restored focus.
+  var pointerX = null, pointerY = null;
+  document.addEventListener("mousemove", function (e) {
+    if (e.clientX === pointerX && e.clientY === pointerY) return;
+    pointerX = e.clientX; pointerY = e.clientY;
     var el = e.target.closest && e.target.closest(".f");
     if (el && el !== document.activeElement && (!playerOpen() || sheetOpen())) { try { el.focus({ preventScroll: true }); } catch (x) { el.focus(); } }
   });
   document.addEventListener("click", function (e) {
     var el = e.target.closest && e.target.closest(".f");
-    if (el && el._go && (!playerOpen() || sheetEl.contains(el)) && el.tagName !== "INPUT") el._go();
+    if (el && el._go && (!playerOpen() || sheetEl.contains(el)) && el.tagName !== "INPUT") {
+      if (el !== document.activeElement) { try { el.focus({ preventScroll: true }); } catch (x) { el.focus(); } }
+      el._go();
+    }
   });
   document.addEventListener("wheel", function (e) {
     var node = e.target.closest && e.target.closest(".scroll-y, .scroll-x");
@@ -1936,7 +2124,7 @@
   }
 
   // ------------------------------------------------------------------ player
-  var P = { queue: [], index: 0, retried: false, saveTimer: null, hideTimer: null, returnFocus: null, previous: null, programs: null, subs: null };
+  var P = { queue: [], index: 0, retried: false, playbackRound: 0, recoveryCount: 0, retryTimer: null, waitTimer: null, recovery: "", sleepChoice: "", sleepToken: null, saveTimer: null, hideTimer: null, returnFocus: null, previous: null, programs: null, subs: null };
   // on Android TV the picture comes from Android's own player (js/native.js); on LG from the <video> element
   var player = document.getElementById("player"), video = window.ZonoNativeVideo || document.getElementById("video");
   /** Android: tell the native player where the picture goes (hidden, small picture, full screen). */
@@ -1972,6 +2160,7 @@
     if (!P.mini) return;
     P.mini = false; mini.channel = null;
     player.classList.remove("mini"); player.removeAttribute("style");
+    resetRecovery();
     clearInterval(P.saveTimer);
     video.pause(); video.removeAttribute("src"); video.load();
     player.hidden = true;
@@ -1984,6 +2173,8 @@
     player.classList.remove("mini"); player.removeAttribute("style");
     syncVideo();
     P.returnFocus = currentKey();
+    P.returnNav = navigationPoint();
+    drawRecovery();
     var item = current();
     save(pkey("last"), item.id); psave("lastT", Date.now()); addRecent(item.id); syncSoon(30000);
     liveBar(item, epgCache[item.id] && epgCache[item.id].rows);
@@ -1996,7 +2187,7 @@
     if (P.mini) { P.mini = false; mini.channel = null; player.classList.remove("mini"); player.removeAttribute("style"); player.hidden = true; }
     if (playerOpen() && isLive() && queue[index] && queue[index].kind === "live") P.previous = { queue: P.queue, index: P.index };
     P.queue = queue.slice(); P.index = Math.max(0, Math.min(index, queue.length - 1));
-    if (!playerOpen()) P.returnFocus = currentKey();
+    if (!playerOpen()) { P.returnFocus = currentKey(); P.returnNav = navigationPoint(); }
     player.hidden = false;
     syncVideo();
     startItem(true);
@@ -2014,7 +2205,7 @@
 
   function startItem(resume) {
     var item = current();
-    P.retried = false; P.programs = null;
+    resetRecovery(); P.retried = false; P.programs = null;
     clearSubtitles();
     video.pause();
     video.removeAttribute("src"); video.load();
@@ -2025,14 +2216,15 @@
     if (!isLive() && resume) saved = progressOf(item.id);
     if (saved && saved.pos > 0) {
       info = T("resume");
-      video.addEventListener("loadedmetadata", function seek() { video.removeEventListener("loadedmetadata", seek); try { video.currentTime = saved.pos; } catch (e) { /* not seekable */ } });
+      seekOnMetadata(saved.pos, P.playbackRound);
     }
     if (isLive()) { var seekBar = document.getElementById("bar"); seekBar.classList.remove("on"); seekBar.hidden = true; }
     else hideLiveBar();
     if (P.mini) { hideLiveBar(); hideBanner(); loadNowNext(item); }
     else if (isLive()) { save(pkey("last"), item.id); psave("lastT", Date.now()); addRecent(item.id); syncSoon(30000); hideBanner(); liveBar(item, epgCache[item.id] && epgCache[item.id].rows); loadNowNext(item); }
     spinner(true);
-    var p = video.play(); if (p && p.catch) p.catch(function () {});
+    resumeVideo();
+    if (isLive()) watchLive();
     if (!isLive()) banner(item.title, info);
     clearInterval(P.saveTimer);
     P.saveTimer = setInterval(remember, 15000);
@@ -2062,7 +2254,9 @@
   function hideLiveBar() { clearTimeout(liveTimer); livebar.classList.remove("on"); }
   function hideBanner() { document.getElementById("banner").classList.remove("on"); }
   function loadNowNext(item) {
+    var round = P.playbackRound;
     programsFor(item, false).then(function (rows) {
+      if (round !== P.playbackRound || current() !== item) return;
       P.programs = rows;
       if (!P.mini && current() === item && livebar.classList.contains("on") && !livebar.classList.contains("beside")) liveBar(item, rows);
     }, function () {});
@@ -2098,6 +2292,7 @@
     var actions = h("div", { cls: "zap-actions" }, [
       button(T("nav_guide"), function () { closeSheet(); closePlayer(); openGuide(item); }, { icon: "grid", key: "za-guide" }),
       button(T("subtitles"), function () { closeSheet(); playerMenu(); }, { icon: "cc", key: "za-subs" }),
+      button(T("sleep"), function () { closeSheet(); sleepMenu(); }, { icon: "clock", key: "za-sleep" }),
       button(isFavorite(item.id) ? T("favorited") : T("favorite"), function () { toggleFavorite(item); closeSheet(); }, { icon: isFavorite(item.id) ? "heartFill" : "heart", key: "za-fav" })]);
     sheet({ title: item.group ? groupName(item.group) : T("nav_live"), side: true, content: [actions, list],
       onClose: function () { var c = current(); if (c && c.kind === "live") liveBar(c, P.programs); } });
@@ -2141,36 +2336,132 @@
     document.getElementById("bar-fill").style.width = isFinite(d) && d > 0 ? (t / d * 100) + "%" : "0";
   }
   video.addEventListener("timeupdate", function () { if (document.getElementById("bar").classList.contains("on")) updateBar(); drawSubtitle(); });
-  video.addEventListener("playing", function () { spinner(false); P.retried = false; });
-  video.addEventListener("waiting", function () { spinner(true); });
+  // Reconnect only the current stream. A channel change, stop, or successful playback cancels pending work.
+  var recoveryBox = document.getElementById("recovery"), recoveryText = document.getElementById("recovery-message");
+  var recoveryButton = document.getElementById("recovery-retry");
+  function resetRecovery() {
+    P.playbackRound++;
+    if (P.resumeListener) video.removeEventListener("loadedmetadata", P.resumeListener);
+    P.resumeListener = null;
+    clearTimeout(P.waitTimer); clearTimeout(P.retryTimer);
+    P.waitTimer = P.retryTimer = null; P.recoveryCount = 0; P.recovery = "";
+    drawRecovery();
+  }
+  function drawRecovery() {
+    var on = playerOpen() && isLive() && !!P.recovery;
+    recoveryBox.hidden = !on;
+    if (on) {
+      recoveryText.textContent = T(P.recovery === "failed" ? "live_failed" : "live_reconnecting");
+      recoveryButton.textContent = T("live_retry");
+    }
+  }
+  function resumeVideo() {
+    var p = video.play(); if (p && p.catch) p.catch(function () {});
+  }
+  function watchLive() {
+    if (!isLive() || (player.hidden && !P.mini) || P.waitTimer !== null || P.retryTimer !== null || P.recovery === "failed") return;
+    var round = P.playbackRound;
+    P.waitTimer = setTimeout(function () {
+      P.waitTimer = null;
+      if (round === P.playbackRound) reportLiveFailure();
+    }, 8500);
+  }
+  function reportLiveFailure() {
+    if (!isLive() || player.hidden || !video.getAttribute("src") || P.recovery === "failed" || P.retryTimer !== null) return;
+    clearTimeout(P.waitTimer); P.waitTimer = null;
+    var max = P.mini ? 1 : 3;
+    if (P.recoveryCount >= max) { P.recovery = "failed"; spinner(false); drawRecovery(); return; }
+    var round = P.playbackRound;
+    P.recovery = "reconnecting"; drawRecovery(); spinner(false);
+    P.retryTimer = setTimeout(function () {
+      P.retryTimer = null;
+      if (round === P.playbackRound) reconnectLive(false);
+    }, 1500);
+  }
+  function reconnectLive(manual) {
+    if (player.hidden || !isLive() || !video.getAttribute("src")) return;
+    clearTimeout(P.waitTimer); clearTimeout(P.retryTimer);
+    P.waitTimer = P.retryTimer = null;
+    P.recoveryCount = manual ? 1 : P.recoveryCount + 1;
+    P.recovery = "reconnecting"; drawRecovery();
+    var link = video.getAttribute("src");
+    // Some Xtream servers supply MPEG-TS but not HLS; try the alternate URL without mutating the playlist.
+    if (!manual && P.recoveryCount === 2 && /\.m3u8(?:[?#]|$)/i.test(link)) {
+      video.src = link.replace(/\.m3u8(?=[?#]|$)/i, ".ts");
+    } else video.load();
+    resumeVideo(); watchLive();
+  }
+  recoveryButton.addEventListener("click", function (e) { e.stopPropagation(); reconnectLive(true); });
+  video.addEventListener("playing", function () {
+    spinner(false); P.retried = false;
+    clearTimeout(P.waitTimer); clearTimeout(P.retryTimer);
+    P.waitTimer = P.retryTimer = null; P.recoveryCount = 0; P.recovery = ""; drawRecovery();
+  });
+  video.addEventListener("waiting", function () {
+    if (player.hidden || (isLive() && P.recovery === "failed")) return;
+    if (!isLive() || !P.recovery) spinner(true);
+    if (isLive()) watchLive();
+  });
   video.addEventListener("pause", function () { if (playerOpen() && !isLive()) showOverlay(); });
+  video.addEventListener("stalled", function () { if (!player.hidden && isLive() && video.readyState < 3) watchLive(); });
   video.addEventListener("error", function () {
-    if (!playerOpen() || !video.getAttribute("src")) return;
+    if (player.hidden || !video.getAttribute("src")) return;
     var item = current();
-    var link = Catalog.urlOf(item, S.source);
-    log("playback error " + (video.error && video.error.code) + " " + link);
+    if (!item) return;
+    log("playback error " + (video.error && video.error.code) + " " + Catalog.urlOf(item, S.source));
+    if (isLive()) return reportLiveFailure();
     if (!P.retried) {
       P.retried = true;
-      setTimeout(function () { video.load(); var p = video.play(); if (p && p.catch) p.catch(function () {}); }, 1500);
+      var round = P.playbackRound, pos = video.currentTime;
+      P.retryTimer = setTimeout(function () {
+        P.retryTimer = null;
+        if (round !== P.playbackRound || !playerOpen()) return;
+        seekOnMetadata(pos, round);
+        video.load(); resumeVideo();
+      }, 1500);
       return;
     }
-    if (isLive() && /\.m3u8$/.test(link)) {
-      var copy = {}; for (var key in item) copy[key] = item[key];
-      copy.url = link.replace(/\.m3u8$/, ".ts");
-      P.queue[P.index] = copy;
-      return startItem(false);
-    }
-    spinner(false);
-    if (!P.mini) banner(item.title, T("playback_error"));
+    spinner(false); banner(item.title, T("playback_error"));
   });
   video.addEventListener("ended", function () {
     var item = current();
-    if (isLive()) return;
+    if (!item || player.hidden) return;
+    if (isLive()) return reportLiveFailure();
     saveProgress(item, video.duration, video.duration);
+    if (P.sleepChoice === "episode" && item.kind === "episode") { finishSleep(); return; }
     if (item.kind === "episode" && P.index + 1 < P.queue.length) {
       P.index += 1; startItem(false); banner(current().title, T("next_episode"));
     } else closePlayer();
   });
+
+  function seekOnMetadata(pos, round) {
+    if (!pos) return;
+    if (P.resumeListener) video.removeEventListener("loadedmetadata", P.resumeListener);
+    P.resumeListener = function () {
+      video.removeEventListener("loadedmetadata", P.resumeListener); P.resumeListener = null;
+      if (round === P.playbackRound) try { video.currentTime = pos; } catch (e) { /* not seekable */ }
+    };
+    video.addEventListener("loadedmetadata", P.resumeListener);
+  }
+
+  function finishSleep() {
+    if (!playerOpen()) return;
+    if (sheetOpen()) closeSheet();
+    closePlayer(); toast(T("sleep_stopped"));
+  }
+  function setSleep(choice) {
+    clearTimeout(P.sleepToken);
+    P.sleepToken = null; P.sleepChoice = choice;
+    if (choice && choice !== "episode") P.sleepToken = setTimeout(finishSleep, Number(choice) * 60000);
+  }
+  function sleepMenu() {
+    var choices = [{ choice: "", label: T("off") }].concat([15, 30, 60, 90].map(function (n) {
+      return { choice: String(n), label: T("sleep_minutes", n) };
+    }));
+    if (current() && current().kind === "episode") choices.push({ choice: "episode", label: T("sleep_episode") });
+    sheet({ title: T("sleep"), items: choices.map(function (x) { return { label: x.label, sel: P.sleepChoice === x.choice,
+      go: function () { setSleep(x.choice); closeSheet(); if (x.choice) toast(T("sleep_set", x.label)); } }; }) });
+  }
 
   function remember() {
     var item = current();
@@ -2179,6 +2470,7 @@
 
   function closePlayer() {
     remember();
+    setSleep(""); resetRecovery();
     clearInterval(P.saveTimer); clearTimeout(P.hideTimer);
     clearSubtitles();
     video.pause(); video.removeAttribute("src"); video.load();
@@ -2187,7 +2479,8 @@
     hideLiveBar();
     syncVideo();
     render();
-    restoreFocus(P.returnFocus);
+    if (!restoreNavigation(P.returnNav)) restoreFocus(P.returnFocus);
+    P.returnNav = null;
   }
 
   function zap(step) {
@@ -2218,6 +2511,7 @@
   function playerMenu() {
     var items = [], live = isLive(), item = current();
     var texts = video.textTracks || [], audio = video.audioTracks;
+    items.push({ label: T("sleep"), trail: P.sleepChoice === "episode" ? T("sleep_episode") : P.sleepChoice ? T("sleep_minutes", P.sleepChoice) : T("off"), go: function () { closeSheet(); sleepMenu(); } });
     items.push({ heading: T("subtitles") });
     var anyOn = false;
     for (var i = 0; i < texts.length; i++) if (texts[i].mode === "showing") anyOn = true;
@@ -2302,10 +2596,12 @@
       case KEY.FF: if (!live) seek(30); return true;
       case KEY.OK:
         if (e.repeat) return true;
-        if (live) zapPanel(); else togglePause();
+        if (live && P.recovery) reconnectLive(true);
+        else if (live) zapPanel(); else togglePause();
         return true;
       case KEY.PLAY: case KEY.PAUSE: case KEY.PLAY_PAUSE:
-        if (!live) togglePause();
+        if (!live && (k === KEY.PLAY_PAUSE || (k === KEY.PLAY && video.paused) || (k === KEY.PAUSE && !video.paused))) togglePause();
+        else if (live && P.recovery && k !== KEY.PAUSE) reconnectLive(true);
         return true;
     }
     if (live) liveBar(item, P.programs); else showOverlay();
