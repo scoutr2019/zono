@@ -57,7 +57,7 @@ import series_tracks
 import windows_media_keys
 from i18n import T
 
-VERSION = "2.7.0"
+VERSION = "2.7.1"
 TABS = {"home": T("Ontdekken"), "live": T("Live TV"), "guide": T("TV-gids"), "movie": T("Films"), "series": T("Series"),
         "favorites": T("Favorieten"), "watchlists": T("Kijklijsten"), "downloads": T("Downloads"), "settings": T("Instellingen")}
 SAFE_MODE = False
@@ -5792,6 +5792,7 @@ class Zono:
 
         Pill(buttons, T("Bron koppelen"), connect, kind="primary", icon="wifi", h=42).pack(side="left")
         Pill(buttons, T("Later"), window.close, kind="ghost", h=42).pack(side="left", padx=(S(10), 0))
+        trace("uitnodiging bron koppelen getoond")
 
     def show_sources(self):
         if not self.profile or self.profile.get("kids"):
@@ -9315,6 +9316,7 @@ def main():
         health.timing("start_ms", (perf_counter() - STARTED) * 1000)
         if offer_source:
             app.offer_first_source()
+        trace("eerste startcontrole afgerond")
     cover.lift()
     root.after_idle(reveal)
     root.mainloop()

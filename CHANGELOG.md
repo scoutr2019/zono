@@ -1,6 +1,6 @@
 # Wijzigingen
 
-## Volgende Windows-update
+## 2.7.1 (Windows)
 - Het zoekicoon sluit aan op de onderliggende achtergrond zonder donker vierkant.
 - Zoeken vanuit Films, Series of Live-tv toont alleen resultaten uit die categorie. Zoeken vanuit Ontdekken blijft algemeen.
 - Bij de eerste start kun je meteen een IPTV-bron koppelen of kiezen voor ‘Later’.
