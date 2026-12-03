@@ -20,7 +20,10 @@ cp android/app/build/outputs/bundle/playRelease/app-play-release.aab "$PLAY_BUND
 
 mkdir -p tv
 cp "$OUT/Zono-TV.ipk" "$OUT/Zono-TV.apk" tv/
-printf '{"version": "%s", "date": "%s", "apk": %s, "ipk": %s}\n' "$VERSION" "$(date +%F)" "$(stat -c%s tv/Zono-TV.apk)" "$(stat -c%s tv/Zono-TV.ipk)" > tv/version.json
+# version/date: the Android APK (its self-update reads these); lgVersion/lgDate: the LG package (zono.be/apps shows it)
+TODAY=$(date +%F)
+printf '{"version": "%s", "date": "%s", "apk": %s, "ipk": %s, "lgVersion": "%s", "lgDate": "%s"}\n' "$VERSION" "$TODAY" \
+  "$(stat -c%s tv/Zono-TV.apk)" "$(stat -c%s tv/Zono-TV.ipk)" "$VERSION" "$TODAY" > tv/version.json
 git add tv
 git commit -qm "Zono TV $VERSION: $NOTES" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 git push -q
