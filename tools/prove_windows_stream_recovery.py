@@ -12,7 +12,7 @@ from pathlib import Path
 
 def generate(path):
     subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
-                    "testsrc2=size=160x96:rate=15", "-t", "24", "-c:v", "mpeg2video", "-g", "15",
+                    "testsrc2=size=160x96:rate=15", "-t", "165", "-c:v", "mpeg2video", "-g", "15",
                     "-bf", "0", "-b:v", "110k", "-muxrate", "230k", "-f", "mpegts", str(path)],
                    check=True, timeout=30)
     return path.read_bytes()
@@ -57,6 +57,8 @@ def proof(folder):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
     import tkinter as tk
     from app import Zono, configure_scale
+    from i18n import T
+    import ui
     import catalogue as data
 
     owned = folder / "Zono"
@@ -104,20 +106,39 @@ def proof(folder):
         print("PASS real VLC began playing the local transport stream", flush=True)
         previous = time.monotonic()
         root.after(25, heartbeat)
-        cutoff.set()
-        await_state(severed.is_set, 5, "The active HTTP connection did not drop")
-        prior = len(served)
-        interrupted = time.monotonic()
-        await_state(lambda: time.monotonic() - interrupted >= 2.0, 4, "UI stopped pumping during outage")
-        cutoff.clear()
-        await_state(lambda: len(served) > prior and playing(), 18, "VLC did not resume after restoring the feed")
-        # A playing state alone is insufficient: make sure media timestamps continue to move.
-        resumed = z.engine.media_player_get_time(z.engine.player)
-        await_state(lambda: z.engine.media_player_get_time(z.engine.player) > resumed + 500,
-                    6, "Playback timestamp did not move after reconnect")
+        for attempt in range(3):
+            manual = attempt in (1, 2)
+            z.preferences["reconnect"] = attempt != 2
+            severed.clear()
+            cutoff.set()
+            await_state(severed.is_set, 5, "The active HTTP connection did not drop")
+            prior = len(served)
+            await_state(lambda: z.session.get("failed"), 15, "Zono did not detect the interruption")
+
+            def visible_retry():
+                return next((w for w in ui.descendants(z.player_view)
+                             if isinstance(w, ui.Pill) and w.opts["text"] == T("Nu opnieuw proberen")
+                             and w.winfo_ismapped()), None)
+
+            await_state(lambda: visible_retry() is not None, 2, "Retry action was not visible")
+            cutoff.clear()
+            if manual:
+                visible_retry().fire()
+            await_state(lambda: len(served) > prior and playing(), 18, "VLC did not resume after restoring the feed")
+            resumed = z.engine.media_player_get_time(z.engine.player)
+            await_state(lambda: z.engine.media_player_get_time(z.engine.player) > resumed + 500,
+                        6, "Playback timestamp did not move after reconnect")
+            await_state(lambda: visible_retry() is None, 3, "Retry action did not clear after recovery")
+            print(f"PASS interruption {attempt + 1} recovered ({'manual' if manual else 'automatic'}); "
+                  f"HTTP requests={len(served)}", flush=True)
+
+        started = z.engine.media_player_get_time(z.engine.player)
+        for seconds in (30, 60, 90, 120):
+            await_state(lambda: z.engine.media_player_get_time(z.engine.player) >= started + seconds * 1000,
+                        40, f"Playback did not continue for {seconds} seconds")
         assert metrics and max(metrics) < 1500, f"UI heartbeat stalled for {max(metrics):.0f} ms"
-        print(f"PASS cut and restored live playback: HTTP requests={len(served)}, "
-              f"app retries={z.session['retries']}, max UI heartbeat gap={max(metrics):.0f} ms", flush=True)
+        print(f"PASS 120 seconds of playback after 3 interruptions, max UI heartbeat gap={max(metrics):.0f} ms",
+              flush=True)
     finally:
         if z.engine:
             z.stop_playback()
