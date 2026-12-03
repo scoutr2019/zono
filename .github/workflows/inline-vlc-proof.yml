@@ -1,7 +1,7 @@
 name: Real VLC inline Live TV proof
 on:
   push:
-    branches: [fix/inline-live-tv-play-pause]
+    branches: [fix/inline-live-tv-play-pause, fix/live-reconnect-controls]
   workflow_dispatch:
 
 permissions:
@@ -10,7 +10,7 @@ permissions:
 jobs:
   real-vlc:
     runs-on: windows-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -36,3 +36,15 @@ jobs:
           Move-Item -Path $dll.DirectoryName -Destination 'src/video'
       - name: Exercise playback, HWND and mouse input
         run: python tools/prove_inline_live_vlc.py
+
+      - name: Set up FFmpeg for the recovery scenarios
+        if: github.ref_name == 'fix/live-reconnect-controls'
+        shell: pwsh
+        run: |
+          if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --yes --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Verify automatic and manual recovery with real VLC
+        if: github.ref_name == 'fix/live-reconnect-controls'
+        run: python tools/prove_windows_stream_recovery.py

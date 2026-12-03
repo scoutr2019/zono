@@ -4640,6 +4640,11 @@ class Zono:
         Pill(actions, T("TV-gids"), lambda: self.select("guide"), kind="ghost", icon="guide", h=42, padx=18).pack(side="left")
         big.set_enabled(False)
         fav.set_enabled(False)
+        recovery = tk.Frame(info, bg=BG)
+        connection_status = label(recovery, "", 10, ACCENT_SOFT, BG)
+        connection_status.pack(side="left")
+        retry_button = Pill(recovery, T("Nu opnieuw proberen"), lambda: self.retry_now(self.session),
+                            kind="ghost", icon="refresh", h=34)
 
         def layout(width=None):
             if not frame.winfo_exists():
@@ -4751,12 +4756,24 @@ class Zono:
                 idle_text.configure(text=T("Deze zender kan niet worden geopend."))
 
             def watch(session):
-                if not idle_text.winfo_exists():
+                if not recovery.winfo_exists():
                     return False
-                if session and session["item"] is item and session.get("failed") and not session.get("reconnecting"):
-                    idle_text.configure(text=T("Deze zender kan niet worden afgespeeld."))
-                    self.stop_playback()
+                active = session is not None and session["item"] is item
+                message = self.reconnect_status(session) if active else ""
+                if message:
+                    if connection_status.cget("text") != message:
+                        connection_status.configure(text=message)
+                    if session.get("failed"):
+                        if not retry_button.winfo_manager():
+                            retry_button.pack(side="left", padx=(S(10), 0))
+                    else:
+                        retry_button.pack_forget()
+                    if not recovery.winfo_manager():
+                        recovery.pack(anchor="w", pady=(S(10), 0))
+                else:
+                    recovery.pack_forget()
                 return True
+            recovery.pack_forget()
             self.listeners["slot"] = watch
             for child in programs.winfo_children():
                 child.destroy()
@@ -6336,6 +6353,7 @@ class Zono:
             offline = item.get("file") or self.downloaded_file(item.get("id"))
             url = Path(offline).as_uri() if offline and Path(offline).is_file() else data.check_url(item["url"])
             options = self.play_options()
+            self.cancel_reconnect()
             self.close_buffer()
             self.session = None
             self.clear_live_buffers()
@@ -6436,17 +6454,51 @@ class Zono:
         options.append(":avcodec-hw=any" if self.preferences.get("hw_decode", True) else ":avcodec-hw=none")
         return options
 
+    def cancel_reconnect(self):
+        if self.reconnect_job is not None:
+            self.root.after_cancel(self.reconnect_job)
+            self.reconnect_job = None
+
+    def reconnect_status(self, session):
+        """Keep status visible until playback resumes or the viewer changes channels."""
+        if session.get("reconnecting"):
+            return T('Verbinding weggevallen · opnieuw verbinden ({}/3)').format(session["retries"])
+        if session.get("recovering"):
+            return T("Verbinding herstellen…")
+        if session.get("failed"):
+            return T("Verbinding weggevallen.")
+        return ""
+
     def schedule_reconnect(self, session):
+        if self.session is not session:
+            return
+        self.cancel_reconnect()
+        session["recovering"] = False
         if self.preferences.get("reconnect", True) and session["retries"] < 3:
             session["retries"] += 1
             session["reconnecting"] = True
-            self.toast(T('Verbinding weggevallen · opnieuw verbinden ({}/3)').format(session['retries']), "refresh")
-            self.reconnect_job = self.root.after(1500, lambda: self.retry(session))
+            if not session["live"]:
+                self.toast(self.reconnect_status(session), "refresh")
+
+            def auto_retry():
+                if self.session is session:
+                    self.reconnect_job = None
+                    self.retry(session)
+
+            self.reconnect_job = self.root.after(1500, auto_retry)
             return
         session["reconnecting"] = False
         busy = bool(self.recorders) or (self.remote.running and self.remote.converter)
         self.toast(T("Deze stream start niet · ") + (T("er loopt nog een opname of een stream naar je telefoon")
                                                   if busy else T("probeer een andere zender of herstart Zono")), "close")
+
+    def retry_now(self, session):
+        if session is None or self.session is not session or not self.engine or not session.get("failed"):
+            return
+        self.cancel_reconnect()
+        if session["retries"] >= 3:
+            session["retries"] = 0  # one explicit request starts a new retry budget
+        self.retry(session)
 
     def retry(self, session):
         if self.session is not session:
@@ -6475,10 +6527,11 @@ class Zono:
             self.schedule_reconnect(session)
             return
         self.arm_series_tracks(session, reopened=True)
-        session.update(failed=False, ended=False, state=None, reconnecting=False)
+        session.update(failed=False, ended=False, state=None, reconnecting=False, recovering=session["live"])
         session.pop("playing_since", None)
 
     def stop_playback(self):
+        self.cancel_reconnect()
         if self.pip_window is not None:
             window, self.pip_window = self.pip_window, None
             self.listeners.pop("pip", None)
@@ -6800,6 +6853,7 @@ class Zono:
                 except (OSError, ValueError):
                     pass
         if state == 3:
+            session.pop("recovering", None)
             if playback := session.get("series_tracks"):
                 playback.apply(engine)
             if session["resume"] and engine.media_player_get_length(engine.player) > 0:
@@ -7238,6 +7292,8 @@ class Zono:
         Pill(header, "", lambda: close(), kind="bare", icon="back", h=46, bg="#000000").pack(side="left")
         Pill(header, "", lambda: self.stop_playback(), kind="bare", icon="close", h=46, bg="#000000").pack(side="right")
         status = label(header, "", 10, ACCENT_SOFT, "#000000", wraplength=S(420), justify="right")
+        retry_button = Pill(header, T("Nu opnieuw proberen"), lambda: self.retry_now(session),
+                            kind="ghost", icon="refresh", h=32, bg="#000000")
         status.pack(side="right", padx=S(12))
 
         def switch_to(other):
@@ -7252,7 +7308,8 @@ class Zono:
             except tk.TclError:
                 pass
             if flag:
-                header.pack_forget()
+                if not live or not self.reconnect_status(session):
+                    header.pack_forget()
                 schedule_hide()
             else:
                 # in full screen the controls may be hidden (unpacked): put them back first, then the header above them
@@ -8009,7 +8066,23 @@ class Zono:
                 wanted = "live" if behind < 5 else "ghost"
                 if live_button.opts["kind"] != wanted:
                     live_button.update_pill(kind=wanted, text="LIVE" if behind < 5 else T("Naar live"))
-            if current.get("count_until"):
+            connection = self.reconnect_status(current) if live else ""
+            if live and current.get("failed"):
+                if not retry_button.winfo_manager():
+                    retry_button.pack(side="right", padx=(S(10), 0))
+            else:
+                retry_button.pack_forget()
+            if state["full"]:
+                if connection and not header.winfo_manager():
+                    anchor = controls if controls.winfo_manager() == "pack" else video
+                    header.pack(side="top", fill="x", before=anchor)
+                    self.queue_place()
+                elif not connection and header.winfo_manager():
+                    header.pack_forget()
+                    self.queue_place()
+            if connection:
+                status.configure(text=connection)
+            elif current.get("count_until"):
                 status.configure(text=T('Volgende aflevering over {} s').format(max(0, int(current['count_until'] - monotonic()) + 1)))
             elif current.get("failed"):
                 status.configure(text=T("Deze stream kan niet worden afgespeeld. Probeer een andere titel."))
@@ -8462,6 +8535,7 @@ class Zono:
                 action()
             except Exception:
                 self.report_error(*sys.exc_info())
+        step(self.cancel_reconnect)
         if self.session and not self.session["live"]:
             step(self.remember_progress)
         if self.engine:
