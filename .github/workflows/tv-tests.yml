@@ -61,12 +61,15 @@ jobs:
         run: |
           if test -f .tv-tools/use-chrome.cjs; then export NODE_OPTIONS="--require=$PWD/.tv-tools/use-chrome.cjs"; fi
           mkdir -p tv-proof
-          ffmpeg -v error -f lavfi -i testsrc2=s=320x180:r=15 -t 65 -c:v libvpx -deadline realtime tv-proof/fixture.webm
-          node webos/tests/e2e.js tv-proof/fixture.webm tv-proof/screens
-          node webos/tests/update.e2e.js
+          # The playback regression seeks to 80 s and expects the film not to be finished.
+          ffmpeg -v error -f lavfi -i testsrc2=s=320x180:r=15 -t 150 -c:v libvpx -deadline realtime tv-proof/fixture.webm
+          status=0
           for test in webos/tests/*.proof.js; do
-            if [ -f "$test" ]; then node "$test"; fi
+            if [ -f "$test" ]; then node "$test" || status=1; fi
           done
+          node webos/tests/e2e.js tv-proof/fixture.webm tv-proof/screens || status=1
+          node webos/tests/update.e2e.js || status=1
+          exit "$status"
       - uses: actions/upload-artifact@v4
         with:
           name: zono-lg-webos-test-ipk
