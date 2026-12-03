@@ -1,7 +1,6 @@
 """A search button must blend with the visible, scrolled pixels, not a dark rectangular backing."""
 import unittest
 
-import tests  # make the application's modules importable
 from PIL import Image
 import ui
 
