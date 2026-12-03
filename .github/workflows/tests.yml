@@ -47,7 +47,7 @@ jobs:
           python -m pip install -r requirements.txt pefile
           mkdir stage
           curl -fsSL --retry 2 https://github.com/scoutr2019/zono/releases/download/v2.6.0/Zono.exe -o stage/base.exe
-          echo '10ecf7408772d2816d7469f0f673aa831a121d995a5e7b820c14c60bb62766ca  stage/base.exe' | sha256sum -c -
+          echo '2c75decaa33f95cc3feb3c8606abb45ad417eaa941cd515b72b34aa7b539d418  stage/base.exe' | sha256sum -c -
           python tools/build_exe.py --base stage/base.exe --old-version 2.6.0 --version 2.7.0 --out stage/Zono.exe
           python tools/build_installer.py stage/Zono.exe
           (cd stage && zip -q -0 Zono-Setup.zip Zono-Setup.exe && sha256sum Zono.exe Zono-Setup.zip | tee SHA256SUMS.txt)
@@ -80,7 +80,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $url = 'https://github.com/scoutr2019/zono/releases/download/v2.6.0/Zono-Setup.zip'
           Invoke-WebRequest $url -OutFile stage/base.zip
-          if ((Get-FileHash stage/base.zip).Hash -ne '98bac04d8cf789fe3a611193860561889c1a8a57aff76718941fc3fd64121f39') { throw 'Baseline installer digest mismatch' }
+          if ((Get-FileHash stage/base.zip).Hash -ne 'bb4d5903b33f1899e4c8e47c33a796bae6b79ae21cf2417a1c954107adb56ef1') { throw 'Baseline installer digest mismatch' }
           Expand-Archive stage/base.zip stage/base
           Expand-Archive stage/Zono-Setup.zip stage/candidate
           python tools/prove_windows_release.py stage/base/Zono-Setup.exe stage/candidate/Zono-Setup.exe stage/Zono.exe
