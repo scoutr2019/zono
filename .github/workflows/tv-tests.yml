@@ -1,0 +1,114 @@
+name: LG webOS and Android TV
+
+on:
+  push:
+    branches: [feature/tv-playback-quality]
+  pull_request:
+    paths:
+      - 'webos/**'
+      - 'android/**'
+      - '.github/workflows/tv-tests.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  webos:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install pinned TV build and browser tools
+        run: |
+          npm install --prefix .tv-tools playwright@1.62.1 @webos-tools/cli@3.2.6
+          echo "$PWD/.tv-tools/node_modules/.bin" >> "$GITHUB_PATH"
+          echo "NODE_PATH=$PWD/.tv-tools/node_modules" >> "$GITHUB_ENV"
+          if command -v google-chrome >/dev/null; then
+            export ZONO_CHROME="$(command -v google-chrome)"
+            echo "ZONO_CHROME=$ZONO_CHROME" >> "$GITHUB_ENV"
+            "$ZONO_CHROME" --version
+            cat > .tv-tools/use-chrome.cjs <<'JS'
+          const { chromium } = require("playwright");
+          const launch = chromium.launch.bind(chromium);
+          chromium.launch = (options = {}) => launch({ ...options, executablePath: process.env.ZONO_CHROME });
+          JS
+            echo "NODE_OPTIONS=--require=$PWD/.tv-tools/use-chrome.cjs" >> "$GITHUB_ENV"
+          else
+            .tv-tools/node_modules/.bin/playwright install --with-deps chromium
+          fi
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get install -y ffmpeg; fi
+      - name: Shared TV unit tests
+        run: node --test webos/tests/*.test.js
+      - name: Build and verify LG developer-mode IPK
+        run: |
+          webos/build.sh
+          mkdir unpacked
+          package=$(find webos/dist -maxdepth 1 -name '*.ipk')
+          test -f "$package"
+          payload=$(ar t "$package" | grep '^data\.tar')
+          ar p "$package" "$payload" | tar -xf - -C unpacked
+          entrypoint=$(find unpacked -name index.html -print -quit)
+          test -f "$entrypoint"
+          root=$(dirname "$entrypoint")
+          node -e 'const fs=require("fs"); const a=JSON.parse(fs.readFileSync(process.argv[1])); const b=require("./webos/appinfo.json"); if (a.id !== b.id || a.version !== b.version) process.exit(1);' "$root/appinfo.json"
+          echo "ZONO_ROOT=$PWD/$root" >> "$GITHUB_ENV"
+      - name: Drive the packaged TV app with remote-control keys
+        run: |
+          mkdir -p tv-proof
+          ffmpeg -v error -f lavfi -i testsrc2=s=320x180:r=15 -t 65 -c:v libvpx -deadline realtime tv-proof/fixture.webm
+          node webos/tests/e2e.js tv-proof/fixture.webm tv-proof/screens
+          node webos/tests/update.e2e.js
+          for test in webos/tests/*.proof.js; do
+            if [ -f "$test" ]; then node "$test"; fi
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zono-lg-webos-test-ipk
+          path: webos/dist/*.ipk
+          if-no-files-found: error
+          retention-days: 7
+
+  android-tv:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 23
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check Android SDK
+        run: sdkmanager "platforms;android-36"
+      - name: Test and build both Android TV editions
+        working-directory: android
+        run: ./gradlew --no-daemon :app:testPlayDebugUnitTest :app:testSiteDebugUnitTest :app:assemblePlayDebug :app:assembleSiteDebug :app:bundlePlayRelease
+      - name: Verify both APKs use the current shared TV player
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          shared = Path("webos")
+          paths = [shared / "index.html", shared / "style.css", *sorted((shared / "js").rglob("*.js"))]
+          for edition in ("play", "site"):
+              apk, = Path(f"android/app/build/outputs/apk/{edition}/debug").glob("*.apk")
+              with ZipFile(apk) as package:
+                  for source in paths:
+                      name = f"assets/web/{source.relative_to(shared).as_posix()}"
+                      assert package.read(name) == source.read_bytes(), name
+              print(f"{edition} APK: {len(paths)} identical shared TV files")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zono-android-tv-test-builds-not-store-signed
+          path: |
+            android/app/build/outputs/apk/*/debug/*.apk
+            android/app/build/outputs/bundle/playRelease/*.aab
+          if-no-files-found: error
+          retention-days: 7
