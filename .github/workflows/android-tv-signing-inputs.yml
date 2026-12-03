@@ -1,0 +1,53 @@
+name: Prepare Android TV 2.5.0 for signing
+on:
+  push:
+    branches: [release/android-tv-2.5.0-staging]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Locate Android SDK
+        run: |
+          sdk="$ANDROID_HOME"
+          if ! test -f "$sdk/platforms/android-36/android.jar"; then
+            manager=$(find "$sdk/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -1)
+            "$manager" --sdk_root="$sdk" "platforms;android-36"
+          fi
+          test -f "$sdk/platforms/android-36/android.jar"
+      - name: Build unsigned release bundles without test signatures
+        working-directory: android
+        run: ./gradlew --no-daemon :app:bundlePlayRelease :app:assembleSiteRelease
+      - name: Verify the site APK and store bundle before handing them to the signer
+        run: |
+          set -euo pipefail
+          mkdir stage
+          cp android/app/build/outputs/bundle/playRelease/app-play-release.aab stage/Zono-TV-2.5.0-17-Play-unsigned.aab
+          cp android/app/build/outputs/apk/site/release/app-site-release-unsigned.apk stage/Zono-TV-2.5.0-17-Site-unsigned.apk
+          aapt=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)
+          "$aapt" dump badging stage/*Site-unsigned.apk | grep "package: name='be.zono.tv' versionCode='17' versionName='2.5.0'"
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          shared = Path("webos")
+          paths = [shared / "index.html", shared / "style.css", *sorted((shared / "js").rglob("*.js"))]
+          for app, prefix in [(next(Path("stage").glob("*.apk")), ""), (next(Path("stage").glob("*.aab")), "base/")]:
+              with ZipFile(app) as package:
+                  assert all(package.read(f"{prefix}assets/web/{p.relative_to(shared).as_posix()}") == p.read_bytes() for p in paths), app.name
+          PY
+          (cd stage && sha256sum *.aab *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zono-android-tv-2.5.0-unsigned-for-existing-key
+          path: stage/
+          if-no-files-found: error
+          retention-days: 7
