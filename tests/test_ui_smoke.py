@@ -608,7 +608,7 @@ class Smoke(unittest.TestCase):
         calls = []
         z.refresh_library = lambda **options: calls.append(options)
         try:
-            z.refreshed_profiles.discard(profile["id"])
+            z.refreshed_profiles.discard((profile["id"], self.data.active_source(profile)))
             z.refresh_cached_profile(profile, {})
             z.refresh_cached_profile(dict(profile), state)
             self.assertEqual(calls, [])

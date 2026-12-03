@@ -672,5 +672,17 @@
  "Na deze aflevering": "After this episode",
  "Slaaptimer annuleren": "Cancel sleep timer",
  "Slaaptimer geannuleerd": "Sleep timer cancelled",
- "Slaaptimer: afspelen gestopt": "Sleep timer: playback stopped"
+ "Slaaptimer: afspelen gestopt": "Sleep timer: playback stopped",
+ "Bronnen": "Sources",
+ "Bronnen beheren": "Manage sources",
+ "Elke bron houdt eigen favorieten, kijkvoortgang en lijsten bij.": "Each source keeps its own favorites, viewing progress and watchlists.",
+ "Oorspronkelijke bron": "Original source",
+ "Actief": "Active",
+ "Wisselen": "Switch",
+ "Wachtwoord wijzigen": "Change password",
+ "Bron toevoegen": "Add source",
+ "Naam van de bron": "Source name",
+ "Geef de bron een naam.": "Enter a name for the source.",
+ "Synchronisatie met andere toestellen is alleen beschikbaar voor de oorspronkelijke bron.": "Sync with other devices is only available for the original source.",
+ "Wacht tot de bibliotheek bijgewerkt is.": "Wait until the library has finished refreshing."
 }

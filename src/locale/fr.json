@@ -672,5 +672,17 @@
  "Na deze aflevering": "Après cet épisode",
  "Slaaptimer annuleren": "Annuler la minuterie",
  "Slaaptimer geannuleerd": "Minuterie annulée",
- "Slaaptimer: afspelen gestopt": "Minuterie de veille : lecture arrêtée"
+ "Slaaptimer: afspelen gestopt": "Minuterie de veille : lecture arrêtée",
+ "Bronnen": "Sources",
+ "Bronnen beheren": "Gérer les sources",
+ "Elke bron houdt eigen favorieten, kijkvoortgang en lijsten bij.": "Chaque source conserve ses propres favoris, sa progression et ses listes.",
+ "Oorspronkelijke bron": "Source d’origine",
+ "Actief": "Active",
+ "Wisselen": "Changer",
+ "Wachtwoord wijzigen": "Modifier le mot de passe",
+ "Bron toevoegen": "Ajouter une source",
+ "Naam van de bron": "Nom de la source",
+ "Geef de bron een naam.": "Donnez un nom à la source.",
+ "Synchronisatie met andere toestellen is alleen beschikbaar voor de oorspronkelijke bron.": "La synchronisation avec les autres appareils est réservée à la source d’origine.",
+ "Wacht tot de bibliotheek bijgewerkt is.": "Attendez la fin de la mise à jour de la bibliothèque."
 }

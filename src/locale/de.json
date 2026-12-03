@@ -672,5 +672,17 @@
  "Na deze aflevering": "Nach dieser Folge",
  "Slaaptimer annuleren": "Schlaftimer abbrechen",
  "Slaaptimer geannuleerd": "Schlaftimer abgebrochen",
- "Slaaptimer: afspelen gestopt": "Schlaftimer: Wiedergabe beendet"
+ "Slaaptimer: afspelen gestopt": "Schlaftimer: Wiedergabe beendet",
+ "Bronnen": "Quellen",
+ "Bronnen beheren": "Quellen verwalten",
+ "Elke bron houdt eigen favorieten, kijkvoortgang en lijsten bij.": "Jede Quelle behält eigene Favoriten, den Wiedergabefortschritt und eigene Merklisten.",
+ "Oorspronkelijke bron": "Ursprüngliche Quelle",
+ "Actief": "Aktiv",
+ "Wisselen": "Wechseln",
+ "Wachtwoord wijzigen": "Passwort ändern",
+ "Bron toevoegen": "Quelle hinzufügen",
+ "Naam van de bron": "Quellenname",
+ "Geef de bron een naam.": "Gib der Quelle einen Namen.",
+ "Synchronisatie met andere toestellen is alleen beschikbaar voor de oorspronkelijke bron.": "Die Synchronisierung mit anderen Geräten ist nur für die ursprüngliche Quelle verfügbar.",
+ "Wacht tot de bibliotheek bijgewerkt is.": "Warte, bis die Mediathek aktualisiert wurde."
 }
