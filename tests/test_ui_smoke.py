@@ -152,7 +152,7 @@ class Smoke(unittest.TestCase):
         z = self.zono
         actual_rows, actual_results, looked_in_guide = [], [], []
         real_row, real_section = z.search_row, z.section
-        real_live, real_guide_view, real_guide = z.live_view, z.guide_view, z.guide_results
+        real_live, real_guide_view = z.live_view, z.guide_view
         filters = z.preferences.pop("vod_filters", None)
 
         def row(panel, item, width, lives):
