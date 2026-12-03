@@ -31,7 +31,7 @@ jobs:
         run: xvfb-run -a -s "-screen 0 1920x1080x24" python -m unittest discover -s tests -t . -v
 
   linux-build-windows-assets:
-    if: github.head_ref == 'release/windows-v2.6.0' || github.ref_name == 'release/windows-v2.6.0'
+    if: github.ref_name == 'feature/windows-quality-next'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -46,17 +46,18 @@ jobs:
           sudo apt-get install -y nsis
           python -m pip install -r requirements.txt pefile
           mkdir stage
-          curl -fsSL --retry 2 https://github.com/scoutr2019/zono/releases/download/v2.5.0/Zono.exe -o stage/base.exe
-          echo '5be9428d7f229d35ebee752ccb6805b45aff8a13021deb7a3c952b28ad09ba48  stage/base.exe' | sha256sum -c -
-          python tools/build_exe.py --base stage/base.exe --old-version 2.5.0 --version 2.6.0 --out stage/Zono.exe
+          curl -fsSL --retry 2 https://github.com/scoutr2019/zono/releases/download/v2.6.0/Zono.exe -o stage/base.exe
+          echo '10ecf7408772d2816d7469f0f673aa831a121d995a5e7b820c14c60bb62766ca  stage/base.exe' | sha256sum -c -
+          python tools/build_exe.py --base stage/base.exe --old-version 2.6.0 --version 2.7.0 --out stage/Zono.exe
           python tools/build_installer.py stage/Zono.exe
-          (cd stage && zip -q -0 Zono-Setup.zip Zono-Setup.exe && sha256sum Zono.exe Zono-Setup.zip)
+          (cd stage && zip -q -0 Zono-Setup.zip Zono-Setup.exe && sha256sum Zono.exe Zono-Setup.zip | tee SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: zono-windows-v2.6.0-build
+          name: zono-windows-v2.7.0-build
           path: |
             stage/Zono.exe
             stage/Zono-Setup.zip
+            stage/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 7
 
@@ -71,19 +72,23 @@ jobs:
           python-version: "3.12"
       - uses: actions/download-artifact@v4
         with:
-          name: zono-windows-v2.6.0-build
+          name: zono-windows-v2.7.0-build
           path: stage
       - name: Install, update and launch the same packages
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $url = 'https://github.com/scoutr2019/zono/releases/download/v2.5.0/Zono-Setup.zip'
+          $url = 'https://github.com/scoutr2019/zono/releases/download/v2.6.0/Zono-Setup.zip'
           Invoke-WebRequest $url -OutFile stage/base.zip
-          if ((Get-FileHash stage/base.zip).Hash -ne 'cabe105fa7628f964393e74ed8071a584ceb731ffb357fca86cf6baef3da9f63') { throw 'Baseline installer digest mismatch' }
+          if ((Get-FileHash stage/base.zip).Hash -ne '98bac04d8cf789fe3a611193860561889c1a8a57aff76718941fc3fd64121f39') { throw 'Baseline installer digest mismatch' }
           Expand-Archive stage/base.zip stage/base
           Expand-Archive stage/Zono-Setup.zip stage/candidate
           python tools/prove_windows_release.py stage/base/Zono-Setup.exe stage/candidate/Zono-Setup.exe stage/Zono.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($line in Get-Content stage/SHA256SUMS.txt) {
+            $hash, $file = $line -split '\s+', 2
+            if ((Get-FileHash "stage/$file").Hash -ne $hash) { throw "Candidate digest mismatch: $file" }
+          }
           Get-FileHash stage/Zono.exe, stage/Zono-Setup.zip | Format-List
 
       - name: Set up FFmpeg and reuse the exact candidate VLC runtime
@@ -94,7 +99,7 @@ jobs:
             choco install ffmpeg --yes --no-progress
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
-          $runtime = Join-Path $env:LOCALAPPDATA 'Zono/app/2.6.0'
+          $runtime = Join-Path $env:LOCALAPPDATA 'Zono/app/2.7.0'
           $dll = Get-ChildItem -Path $runtime -Filter libvlc.dll -Recurse | Select-Object -First 1
           if (-not $dll) { throw 'Packaged runtime is missing libvlc.dll' }
           Copy-Item -Path $dll.DirectoryName -Destination 'src/video' -Recurse
@@ -102,6 +107,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Cut and restore a localhost stream in real VLC
         run: python tools/prove_windows_stream_recovery.py
+      - name: Play and pause with the background media key
+        run: python tools/prove_windows_media_keys.py
       - name: Scroll a large library and switch episodes using real VLC
         run: python tools/prove_windows_catalogue_and_tracks.py
 
