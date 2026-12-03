@@ -223,7 +223,7 @@ class Smoke(unittest.TestCase):
             z.open_search()
             z.search_var.set("film nummer")
             self.pump(.45)
-            z.search_move(1)
+            z.search_move(0, absolute=True)  # independent of the desktop pointer hovering over a result
             self.assertEqual(z.search_index, 0)
             z.search_var.set("geen-zono-trefwoorden")
             z.search_activate()
