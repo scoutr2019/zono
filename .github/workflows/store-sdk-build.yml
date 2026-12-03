@@ -1,0 +1,103 @@
+name: Build Store MSIX with Windows SDK
+on:
+  push:
+    branches: [release/store-v2.7.0-sdk]
+permissions:
+  contents: read
+jobs:
+  prepare-payload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch and authenticate the exact published Windows build
+        run: |
+          curl -fsSL --retry 2 https://github.com/scoutr2019/zono/releases/download/v2.7.0/Zono.exe -o release.exe
+          echo 'dae603c081e0f8bb4f670a86b5583c4ca422e42f68d115623050899c63de7cf6  release.exe' | sha256sum -c -
+      - name: Stage the unmodified application runtime and versioned Store launcher
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
+          python -m pip install -r requirements.txt
+          python - <<'PY'
+          from pathlib import Path, PurePosixPath
+          from tools.build_msix import app_files, launcher, manifest, tiles
+          files = app_files("release.exe")
+          assert "zono_main.pyc" in files
+          assert "runtime/pythonw.exe" in files
+          assert not any(name.lower().endswith(".py") and "/" not in name and name != "app.py" for name in files)
+          files["Zono.exe"] = launcher("2.7.0")
+          files.update(tiles())
+          files["AppxManifest.xml"] = manifest("2.7.0")
+          seen = set()
+          for name, contents in files.items():
+              relative = PurePosixPath(name)
+              assert not relative.is_absolute() and ".." not in relative.parts and "\\" not in name
+              assert name.casefold() not in seen, name
+              seen.add(name.casefold())
+              dest = Path("stage").joinpath(*relative.parts)
+              dest.parent.mkdir(parents=True, exist_ok=True)
+              dest.write_bytes(contents)
+          PY
+          tar -czf store-stage.tar.gz -C stage .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zono-store-payload
+          path: store-stage.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
+
+  pack-with-sdk:
+    needs: prepare-payload
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: zono-store-payload
+      - name: Pack and unpack with Windows SDK validation enabled
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Path stage, check, out | Out-Null
+          tar -xf store-stage.tar.gz -C stage
+          if ($LASTEXITCODE) { throw 'Payload extraction failed' }
+          $kits = Join-Path (Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Windows Kits') '10/bin'
+          $sdk = Get-ChildItem -Path $kits -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'x64/MakeAppx.exe') } | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+          if (!$sdk) { throw 'Windows SDK MakeAppx.exe is missing' }
+          $packager = Join-Path $sdk.FullName 'x64/MakeAppx.exe'
+          Write-Host "Windows SDK: $($sdk.Name)"
+          & $packager pack /d stage /p out/Zono-2.7.0.msix /o
+          if ($LASTEXITCODE) { throw 'MakeAppx pack failed' }
+          & $packager unpack /p out/Zono-2.7.0.msix /d check /o
+          if ($LASTEXITCODE) { throw 'MakeAppx unpack validation failed' }
+          $root = (Resolve-Path stage).Path
+          $count = 0
+          foreach ($original in Get-ChildItem stage -Recurse -File) {
+            $relative = [IO.Path]::GetRelativePath($root, $original.FullName)
+            $decoded = Join-Path check $relative
+            if ($relative -eq 'AppxManifest.xml') { continue }
+            if (!(Test-Path -LiteralPath $decoded)) { throw "Missing $relative" }
+            if ((Get-FileHash -LiteralPath $decoded).Hash -ne (Get-FileHash -LiteralPath $original.FullName).Hash) { throw "Changed $relative" }
+            $count++
+          }
+          [xml] $manifest = Get-Content check/AppxManifest.xml -Raw
+          $identity = $manifest.Package.Identity
+          if ($identity.Name -ne 'Zono.Zono' -or $identity.Version -ne '2.7.0.0' -or $identity.Publisher -ne 'CN=3BBD4175-39C5-4975-8302-FB665AEB9179' -or $identity.ProcessorArchitecture -ne 'x64') { throw 'Unexpected Store identity' }
+          Write-Host "Checked $count unchanged payload files and Store identity"
+          $hash = (Get-FileHash out/Zono-2.7.0.msix).Hash.ToLowerInvariant()
+          Write-Host "Store MSIX SHA-256: $hash"
+          "$hash  Zono-2.7.0.msix" | Set-Content out/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zono-store-v2.7.0-sdk
+          path: out/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
