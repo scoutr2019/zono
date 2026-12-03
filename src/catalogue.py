@@ -376,14 +376,14 @@ def needs_protection(state):
     return bool(source and source.get("password") and hasattr(ctypes, "windll") and not state.get("protected"))
 
 
-def save_state(state):
+def save_state(state, path=None):
     source = state.get("source")
     stored = dict(state, library=seal(state.get("library", []), source), source=stored_source(source))
     for key in ("favorites", "progress"):
         if key in stored:
             stored[key] = seal(stored[key], source)
     stored.pop("protected", None)
-    write_json(STATE, stored, backup=True)
+    write_json(STATE if path is None else path, stored, backup=True)
     state["protected"] = True
 
 
@@ -398,9 +398,49 @@ def profile_folder(profile):
     return ROOT / "profiles" / folder if folder else ROOT
 
 
+PRIMARY_SOURCE = "primary"
+MAX_SOURCES = 5
+
+
+def profile_sources(profile):
+    """The original source keeps its original paths. New sources get private, validated folders."""
+    saved = profile.get("sources")
+    rows = [{"id": PRIMARY_SOURCE, "name": ""}]
+    seen = {PRIMARY_SOURCE}
+    for entry in saved if isinstance(saved, list) else ():
+        if not isinstance(entry, dict):
+            continue
+        key, name = entry.get("id"), entry.get("name")
+        if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{32}", key) or key in seen:
+            continue
+        if not isinstance(name, str) or not name.strip():
+            continue
+        rows.append({"id": key, "name": name.strip()[:48]})
+        seen.add(key)
+        if len(rows) == MAX_SOURCES:
+            break
+    return rows
+
+
+def active_source(profile):
+    key = profile.get("active_source")
+    return key if any(entry["id"] == key for entry in profile_sources(profile)) else PRIMARY_SOURCE
+
+
+def source_folder(profile, key=None):
+    if key is None:
+        key = active_source(profile)
+    folder = profile_folder(profile)
+    if key == PRIMARY_SOURCE:
+        return folder
+    if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{32}", key):
+        raise ValueError("Invalid source ID")
+    return folder / "sources" / key
+
+
 def use_profile(profile):
     global STATE, ACTIVITY, NOTICE
-    folder = profile_folder(profile)
+    folder = source_folder(profile)
     STATE = folder / "library.json"
     ACTIVITY = folder / "activity.json"
     NOTICE = ""
@@ -435,7 +475,7 @@ def check_pin(stored, pin):
 
 def copy_provider(source_profile, target_profile):
     """Give a new profile the same library and provider as an existing one."""
-    source = profile_folder(source_profile) / "library.json"
+    source = source_folder(source_profile) / "library.json"
     if not source.exists():
         return
     target = profile_folder(target_profile)
@@ -453,6 +493,7 @@ def delete_profile(profile):
                      "watchlists.json", "series-tracks.json"):
             (ROOT / name).unlink(missing_ok=True)
             backup_path(ROOT / name).unlink(missing_ok=True)
+        shutil.rmtree(ROOT / "sources", ignore_errors=True)
     else:
         shutil.rmtree(folder, ignore_errors=True)
 

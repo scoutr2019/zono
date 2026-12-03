@@ -1,5 +1,13 @@
 # Wijzigingen
 
+## 2.7.0 (Windows)
+- Gebruik de Windows-mediatoets voor afspelen en pauzeren, ook als je in een ander venster werkt.
+- Stel in de speler een slaaptimer in: 15, 30, 60 of 90 minuten, of tot het einde van de huidige aflevering.
+- Wissel tussen maximaal vijf bronnen binnen één profiel. Bibliotheek, favorieten, kijklijsten en voortgang blijven per bron gescheiden.
+- Live-tv toont wat er bij een onderbreking gebeurt en biedt de knop ‘Nu opnieuw proberen’.
+- Na het sluiten van een detailfiche onthoudt Zono je scrollpositie, filters en geladen pagina’s.
+- Op de startpagina krijgt ‘Verder kijken’ voorrang op de andere aanbevelingen.
+
 ## 2.6.0
 - Tik op het info-icoontje om de beschikbare info bij een film of serie te zien, zonder je plaats te verliezen.
 - Filter films, series en zoekresultaten op jaar en ‘Nog niet gezien’.

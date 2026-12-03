@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+import catalogue
 import updater
 
 
@@ -37,33 +38,50 @@ def main(prior_setup, new_setup, new_exe):
     assert not updater.INSTALLED.exists(), "Use a clean Windows runner"
     subprocess.run([str(prior_setup), "/S"], check=True, timeout=60)
     old_hash = hashlib.file_digest(updater.INSTALLED.open("rb"), "sha256").hexdigest()
-    assert updater.exe_version(updater.INSTALLED) == "2.5.0"
-    assert updater.read_state()["installed"] == "2.5.0"
-    print("2.5.0 installer wrote the expected executable and state")
+    assert updater.exe_version(updater.INSTALLED) == "2.6.0"
+    assert updater.read_state()["installed"] == "2.6.0"
+    print("2.6.0 installer wrote the expected executable and state")
+    fixture_profile = {"id": "main", "name": "Upgrade Fixture", "color": 0, "folder": "", "kids": False}
+    catalogue.save_profiles({"profiles": [fixture_profile], "last": "main"})
+    catalogue.use_profile(fixture_profile)
+    movie = {"id": "fixture-movie", "kind": "movie", "title": "Upgrade film", "group": "Fixtures"}
+    catalogue.save_state({"library": [movie], "revision": "release-proof"})
+    favorites = {movie["id"]: movie}
+    progress = {movie["id"]: {"item": movie, "time": 42, "duration": 120}}
+    catalogue.save_activity({"revision": "release-proof"}, favorites, progress)
+    lists = {"a" * 24: {"name": "Upgrade list", "titles": []}}
+    lists_path = updater.ROOT / "watchlists.json"
+    catalogue.write_json(lists_path, lists)
     new_hash = hashlib.file_digest(new_exe.open("rb"), "sha256").hexdigest()
-    link = f"https://github.com/{updater.REPO}/releases/download/v2.6.0/Zono.exe"
+    link = f"https://github.com/{updater.REPO}/releases/download/v2.7.0/Zono.exe"
 
     def response(*_args, **_kwargs):
         handle = new_exe.open("rb")
         handle.geturl = lambda: link
         return handle
 
-    info = {"url": link, "size": new_exe.stat().st_size, "sha256": new_hash, "version": "2.6.0"}
+    info = {"url": link, "size": new_exe.stat().st_size, "sha256": new_hash, "version": "2.7.0"}
     with patch.object(updater, "urlopen", response):
         updater.download(info)
-    assert updater.exe_version(updater.INSTALLED) == "2.6.0"
-    assert updater.read_state()["installed"] == "2.6.0"
+    assert updater.exe_version(updater.INSTALLED) == "2.7.0"
+    assert updater.read_state()["installed"] == "2.7.0"
     with updater.INSTALLED.with_name("Zono.old.exe").open("rb") as f:
         assert hashlib.file_digest(f, "sha256").hexdigest() == old_hash
     with updater.INSTALLED.open("rb") as f:
         assert hashlib.file_digest(f, "sha256").hexdigest() == new_hash
-    print("Updater validated SHA and version, saved 2.5.0 fallback, and installed 2.6.0")
+    print("Updater validated SHA and version, saved 2.6.0 fallback, and installed 2.7.0")
     subprocess.run([str(new_setup), "/S"], check=True, timeout=60)
-    assert json.loads(updater.STATE.read_text(encoding="utf-8"))["installed"] == "2.6.0"
+    assert json.loads(updater.STATE.read_text(encoding="utf-8"))["installed"] == "2.7.0"
     with updater.INSTALLED.open("rb") as f:
         assert hashlib.file_digest(f, "sha256").hexdigest() == new_hash
-    print("2.6.0 installer wrote exactly the same executable")
-    check_start(updater.INSTALLED, updater.ROOT / "app" / "2.6.0")
+    print("2.7.0 installer wrote exactly the same executable")
+    (updater.ROOT / "start.log").unlink(missing_ok=True)
+    check_start(updater.INSTALLED, updater.ROOT / "app" / "2.7.0")
+    assert catalogue.load_profiles()["profiles"][0]["name"] == fixture_profile["name"]
+    assert catalogue.load()["favorites"][movie["id"]]["title"] == movie["title"]
+    assert catalogue.load()["progress"][movie["id"]]["time"] == 42
+    assert catalogue.read_json_safely(lists_path) == lists
+    print("Existing profile, favorites, watch progress, and watchlist survived upgrade and launch")
 
 
 if __name__ == "__main__":

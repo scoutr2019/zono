@@ -398,6 +398,66 @@ class Smoke(unittest.TestCase):
         self.pump(0.3)
         self.assert_clean("live tv")
 
+    def test_4_sleep_timer_uses_player_controls_and_blocks_autonext(self):
+        from unittest.mock import patch
+
+        z, app = self.zono, self.app
+        _, episodes = fakes.details(None, {"id": "sleep-test", "kind": "series"})
+        episodes = [dict(e, series="Sleep timer test", series_sid="sleep-test") for e in episodes[:2]]
+
+        def button(root, **opts):
+            return next(w for w in app.ui.descendants(root) if isinstance(w, app.Pill)
+                        and all(w.opts.get(key) == value for key, value in opts.items()))
+
+        def tick():
+            if z.tick_job:
+                z.root.after_cancel(z.tick_job)
+                z.tick_job = None
+            z.session_tick()
+
+        z.stop_playback()
+        try:
+            z.open_player(episodes[0], episodes)
+            timer = button(z.player_view, icon="clock")
+            timer.fire()
+            with patch.object(app, "monotonic", return_value=100):
+                button(z.player_view, text="30 min").fire()
+            self.assertEqual(z.sleep_deadline, 1900)
+            self.assertEqual(timer.opts["kind"], "accent")
+
+            timer.fire()
+            button(z.player_view, text="Slaaptimer annuleren").fire()
+            self.assertIsNone(z.sleep_deadline)
+            self.assertEqual(timer.opts["kind"], "bare")
+
+            timer.fire()
+            button(z.player_view, text="Na deze aflevering").fire()
+            self.assertIs(z.sleep_episode, z.session)
+            z.session["count_until"] = app.monotonic() - 1
+            with patch.object(z.engine, "media_player_get_time", return_value=6_710_000):
+                tick()
+            self.assertIs(z.sleep_episode, z.session)
+            self.assertNotIn("count_until", z.session)
+            self.assertEqual(z.session["item"]["id"], episodes[0]["id"])
+
+            with patch.object(z.engine, "media_player_get_state", return_value=6):
+                tick()
+            self.assertIsNone(z.session)
+            self.assertIsNone(z.sleep_episode)
+            self.assertIn(episodes[0]["id"], z.watched)
+
+            z.open_player(episodes[1], episodes)
+            timer = button(z.player_view, icon="clock")
+            timer.fire()
+            button(z.player_view, text="15 min").fire()
+            with patch.object(app, "monotonic", return_value=z.sleep_deadline):
+                tick()
+            self.assertIsNone(z.session)
+            self.assertIsNone(z.sleep_deadline)
+        finally:
+            z.stop_playback()
+        self.assert_clean("sleep timer")
+
     def test_6_sheets(self):
         z = self.zono
         z.select("home")
@@ -452,6 +512,55 @@ class Smoke(unittest.TestCase):
                 self.assertAlmostEqual(z.canvas.canvasy(0), top, delta=2)
                 self.assert_clean(f"manual {tab} pagination")
 
+    def test_7aa_detail_back_restores_catalogue(self):
+        z = self.zono
+        original_filters = z.preferences.get("vod_filters")
+        try:
+            z.preferences["vod_filters"] = {"unwatched": True}
+            for tab in ("movie", "series", "search"):
+                with self.subTest(tab=tab):
+                    z.select("home" if tab == "search" else tab)
+                    if tab == "search":
+                        z.open_search()
+                        z.search_var.set("film nummer")
+                        z.show_search_page()
+                        self.pump(.9)
+                        pool = z.by_kind["movie"]
+                    else:
+                        pool = z.by_kind[tab]
+                        z.category = pool[0]["group"]
+                        z.reset_view()
+                        self.pump(.7)
+                    more = next(w for w in self.app.ui.descendants(z.content)
+                                if isinstance(w, self.app.Pill) and w.opts["text"].startswith("Meer tonen"))
+                    more.fire()
+                    self.pump(.8)
+                    query, category, limit = z.query.get(), z.category, z.limit
+                    self.assertGreater(limit, 30)
+                    z.canvas.yview_moveto(.41)
+                    self.pump(.15)
+                    top = z.canvas.canvasy(0)
+                    self.assertGreater(top, 0)
+                    z.card_action(pool[0])()
+                    self.pump(.2)
+                    self.assertIsNotNone(z.detail_item)
+                    z.escape(type("Event", (), {"widget": z.content})())
+                    self.pump(.9)
+                    self.assertIsNone(z.detail_item)
+                    self.assertEqual((z.query.get(), z.category, z.limit), (query, category, limit))
+                    self.assertEqual(z.preferences["vod_filters"], {"unwatched": True})
+                    restored, = [w for w in self.app.ui.descendants(z.content)
+                                 if isinstance(w, self.app.Pill) and w.opts["text"] == "Filters  ·  1"]
+                    self.assertTrue(restored.winfo_exists())
+                    self.assertAlmostEqual(z.canvas.canvasy(0), top, delta=1)
+                    self.assert_clean(f"return to {tab} catalogue")
+        finally:
+            if original_filters is None:
+                z.preferences.pop("vod_filters", None)
+            else:
+                z.preferences["vod_filters"] = original_filters
+            z.select("home")
+
     def test_7b_scrolling_glides_and_stops(self):
         """Scrolling moves by the pixel (a 24 px step made it jump) and the animation ends on its target."""
         z = self.zono
@@ -475,6 +584,40 @@ class Smoke(unittest.TestCase):
         def count(widget):
             return 1 + sum(count(child) for child in widget.winfo_children())
         self.assertLess(count(z.content), 200)
+
+    def test_7ca_resume_is_built_before_secondary_home_rows(self):
+        z = self.zono
+        z.select("home")
+        texts = lambda: {w.cget("text") for w in self.app.ui.descendants(z.content)
+                         if isinstance(w, self.app.tk.Label)}
+        self.assertIn("Verder kijken", texts())
+        self.assertNotIn("Nieuw toegevoegd", texts())
+        self.pump(1.0)
+        self.assertIn("Nieuw toegevoegd", texts())
+        z.select("home")
+        z.select("movie")  # queued work from the old home must not draw into Films
+        self.pump(0.7)
+        self.assertNotIn("Verder kijken", texts())
+        self.assertNotIn("Nieuw toegevoegd", texts())
+
+    def test_7cb_background_refresh_targets_the_same_cached_profile(self):
+        z = self.zono
+        profile, state = z.profile, z.state
+        original_refresh = z.refresh_library
+        remembered = z.refreshed_profiles.copy()
+        calls = []
+        z.refresh_library = lambda **options: calls.append(options)
+        try:
+            z.refreshed_profiles.discard((profile["id"], self.data.active_source(profile)))
+            z.refresh_cached_profile(profile, {})
+            z.refresh_cached_profile(dict(profile), state)
+            self.assertEqual(calls, [])
+            z.refresh_cached_profile(profile, state)
+            z.refresh_cached_profile(profile, state)
+            self.assertEqual(calls, [{"silent": True, "quiet_toast": True}])
+        finally:
+            z.refreshed_profiles = remembered
+            z.refresh_library = original_refresh
 
     def test_7d_measure_catalogue(self):
         z = self.zono

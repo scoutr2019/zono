@@ -1,6 +1,7 @@
 import ctypes
 import faulthandler
 import gc
+import heapq
 import itertools
 import math
 import os
@@ -17,6 +18,7 @@ from time import monotonic, perf_counter, sleep, time
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener, urlopen
 from uuid import uuid4
+from weakref import WeakSet
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from urllib.parse import urlsplit, urlunsplit
@@ -52,9 +54,10 @@ import updater
 import vod_filters
 import watchlists
 import series_tracks
+import windows_media_keys
 from i18n import T
 
-VERSION = "2.6.0"
+VERSION = "2.7.0"
 TABS = {"home": T("Ontdekken"), "live": T("Live TV"), "guide": T("TV-gids"), "movie": T("Films"), "series": T("Series"),
         "favorites": T("Favorieten"), "watchlists": T("Kijklijsten"), "downloads": T("Downloads"), "settings": T("Instellingen")}
 SAFE_MODE = False
@@ -375,6 +378,9 @@ class Zono:
         self.root = root
         self.profiles = profiles
         self.profile = None
+        self.source_generation = 0
+        self.source_jobs = WeakSet()
+        self.worker_scope = threading.local()
         self.state = {}
         self.source = None
         self.preferences = {}
@@ -395,7 +401,8 @@ class Zono:
         self.tick_job = self.place_job = None
         self.stage_mode, self.stage_target = "hidden", None
         self.muted = False
-        self.detail_item = None
+        self.detail_item = self.detail_origin = None
+        self.catalogue_return_scroll = None
         self.feature_index = 0
         self.results = SimpleQueue()
         # Quick work someone waits for (film info, episodes, subtitles) never queues behind slow background work:
@@ -426,6 +433,8 @@ class Zono:
         self.player_show = self.player_full_toggle = None
         self.player_full = False
         self.live_slot = None
+        self.sleep_deadline = None
+        self.sleep_episode = None
         self.autoplayed = False
         self.refreshing = False
         self.has_grid = False
@@ -455,6 +464,7 @@ class Zono:
         self.info_workers = ThreadPoolExecutor(max_workers=3)
         self.download_jobs = OrderedDict()
         self.pip_window = None
+        self.media_keys = windows_media_keys.MediaKeys(self.call_soon, self.toggle_media_key)
 
         root.title(f"Zono  ·  Desktop {VERSION}")
         size_window(root)
@@ -542,6 +552,24 @@ class Zono:
             self.stop_playback()
         if self.player_close:
             self.player_close(minimize=False)
+        # Stop callbacks originating from the former active source before any global path changes.
+        self.source_generation += 1
+        for future in tuple(self.source_jobs):
+            future.cancel()
+        self.source_jobs.clear()
+        if self.genre_save_job:
+            self.root.after_cancel(self.genre_save_job)
+            self.save_genres()
+        if self.art_fix_dirty:
+            self.save_art_fix(force=True)
+        if self.remote.running:
+            self.remote.stop()
+        self.refreshing = False
+        self.sync_busy = self.sync_again = False
+        if self.sync_job:
+            self.root.after_cancel(self.sync_job)
+            self.sync_job = None
+        self.close_search()
         data.use_profile(profile)
         trace(f"profiel {profile.get('name')} laden")
         try:
@@ -591,6 +619,9 @@ class Zono:
         self.set_library(state.get("library", []))
         trace("bibliotheek klaargezet")
         self.hero_art.clear()
+        self.hero_ready.clear()
+        self.art_cache.clear()
+        self.logo_cache.clear()
         self.guide_cache.clear()
         self.epg, self.epg_loading = None, False
         self.epg_generation += 1
@@ -618,7 +649,8 @@ class Zono:
             self.root.after(900, lambda: self.toast(T("Zono werd vorige keer niet goed afgesloten · veilige start: live pauzeren staat even uit"),
                                                     "info"))
         if data.needs_protection(state):
-            self.run(lambda: data.save_state(state), lambda _: None, lambda _: None, executor=self.background_workers)
+            state_path = data.STATE
+            self.run(lambda: data.save_state(state, state_path), lambda _: None, lambda _: None, executor=self.background_workers)
         self.share_token = self.preferences.get("share_token") or ""
         if not self.share_token:
             self.share_token = uuid4().hex[:12]
@@ -629,10 +661,20 @@ class Zono:
             except OSError:
                 pass
         # once every time Zono opens: fetch the provider's latest channels, films and series in the background
-        if self.source and profile["id"] not in self.refreshed_profiles:
-            self.refreshed_profiles.add(profile["id"])
-            self.root.after(6000, lambda: self.refresh_library(silent=True, quiet_toast=True))
+        key = (profile["id"], data.active_source(profile))
+        if self.source and key not in self.refreshed_profiles:
+            generation = self.source_generation
+            self.root.after(6000, lambda: generation == self.source_generation
+                            and self.refresh_cached_profile(profile, state))
         self.sync_soon(4000)  # continue watching from your other devices
+
+    def refresh_cached_profile(self, profile, state):
+        key = (profile["id"], data.active_source(profile))
+        if self.profile is not profile or self.state is not state or not self.source \
+                or self.refreshing or key in self.refreshed_profiles:
+            return
+        self.refreshed_profiles.add(key)
+        self.refresh_library(silent=True, quiet_toast=True)
 
     def blocked_words(self):
         words = [w.strip().casefold() for w in str(self.preferences.get("hidden_words", "")).split(",") if w.strip()]
@@ -1090,7 +1132,8 @@ class Zono:
         if not self.source or self.refreshing:
             return
         self.refreshing = True
-        source = self.source
+        source, state_path = self.source, data.STATE
+        revision = self.state.get("revision")
         began = monotonic()
         if not silent:
             self.toast(T("Bibliotheek vernieuwen…"), "wifi")
@@ -1104,8 +1147,10 @@ class Zono:
             if not entries or source != self.source:
                 self.refreshing = False
                 return
-            new_state = {"revision": uuid4().hex, "library": entries, "source": source,
-                         "favorites": self.favorites, "progress": self.progress}
+            # The activity file must remain readable even if we switch sources between the
+            # worker's cache save and the callback. Refreshing does not change source identity.
+            new_state = {"revision": revision, "library": entries, "source": source,
+                         "favorites": dict(self.favorites), "progress": dict(self.progress)}
 
             def saved(prepared):
                 health.timing("refresh_ms", (monotonic() - began) * 1000)
@@ -1123,7 +1168,7 @@ class Zono:
                 if not silent or quiet_toast:
                     self.toast(T('Bibliotheek bijgewerkt  ·  {} titels').format(number(len(entries))), "refresh")
             def save_and_prepare():
-                data.save_state(new_state)
+                data.save_state(new_state, state_path)
                 return self.prepare_library(entries)  # the heavy part, here instead of on the screen thread
             self.run(save_and_prepare, saved, failed, executor=self.background_workers)
         self.run(lambda: data.catalog(source), loaded, failed, executor=self.background_workers)
@@ -1464,7 +1509,8 @@ class Zono:
 
     def save_health(self):
         self.root.after(300000, self.save_health)
-        self.run(health.save, lambda _: None, lambda _: None, executor=self.background_workers)
+        self.run(health.save, lambda _: None, lambda _: None,
+                 executor=self.background_workers, source_scoped=False)
 
     def call_soon(self, action):
         """Run action on the screen thread. Safe to call from any thread (Tk itself is not)."""
@@ -1472,10 +1518,32 @@ class Zono:
         future.set_result(None)
         self.results.put((future, lambda _: action(), lambda _: None))
 
-    def run(self, action, done, failed, artwork=False, executor=None):
+    def run(self, action, done, failed, artwork=False, executor=None, source_scoped=True):
         executor = executor or (self.art_workers if artwork else self.workers)
-        job = executor.submit(action)
-        job.add_done_callback(lambda future: self.results.put((future, done, failed)))
+        generation = getattr(self, "source_generation", 0)
+
+        def guarded(handler):
+            def deliver(value):
+                if not source_scoped or generation == getattr(self, "source_generation", 0):
+                    handler(value)
+            return deliver
+
+        scope = getattr(self, "worker_scope", None)
+
+        def work():
+            if not source_scoped or scope is None:
+                return action()
+            scope.generation = generation
+            try:
+                if generation == self.source_generation:
+                    return action()
+            finally:
+                del scope.generation
+
+        job = executor.submit(work)
+        if source_scoped and hasattr(self, "source_jobs"):
+            self.source_jobs.add(job)
+        job.add_done_callback(lambda future: self.results.put((future, guarded(done), guarded(failed))))
         return job
 
     def poll(self):
@@ -1511,7 +1579,7 @@ class Zono:
         if tab != self.tab:
             self.guide_day = 0
         self.tab = tab
-        self.detail_item = None
+        self.detail_item = self.detail_origin = None
         self.category = None
         if self.query.get():
             self.query.set("")
@@ -1525,10 +1593,13 @@ class Zono:
             self.root.after_cancel(self.search_job)
         self.search_job = self.root.after(220, self.reset_view)
 
-    def reset_view(self):
+    def cancel_search_reset(self):
         if self.search_job:
             self.root.after_cancel(self.search_job)
             self.search_job = None
+
+    def reset_view(self):
+        self.cancel_search_reset()
         manual_catalogue = self.tab in ("movie", "series", "watchlists") and not self.query.get().strip()
         self.limit = CATALOGUE_PAGE_SIZE if manual_catalogue else 30
         self.render()
@@ -1544,6 +1615,7 @@ class Zono:
         if self.search_open and not self.search_var.get():
             self.close_search()
         self.generation += 1
+        self.catalogue_return_scroll = None
         self.deferred.clear()
         if self.scroll_job:
             self.root.after_cancel(self.scroll_job)
@@ -1606,7 +1678,7 @@ class Zono:
                 self.section(None, results, grid=True)
             return
         if self.tab == "home":
-            self.home_view()
+            self.build_home()
             return
         if self.tab == "watchlists":
             self.watchlists_view()
@@ -1916,22 +1988,6 @@ class Zono:
 
     # ------------------------------------------------------------ home + hero
 
-    def home_view(self):
-        real_section = self.section
-        count = {"n": 0}
-
-        def section(*args, **kwargs):
-            count["n"] += 1
-            if count["n"] <= 1:
-                real_section(*args, **kwargs)
-            else:
-                self.defer(lambda: real_section(*args, **kwargs))
-        self.section = section
-        try:
-            self.build_home()
-        finally:
-            del self.section
-
     def home_layout(self):
         """[(key, shown)] in the order the viewer chose; new sections are added at the end."""
         saved = self.preferences.get("home_layout")
@@ -2077,7 +2133,10 @@ class Zono:
                              on_card=now_playing)
 
         def newest_row():
-            newest = sorted(self.newest.get("movie", []) + self.newest.get("series", []), key=lambda i: -added_of(i))[:size]
+            # Each kind is already newest-first. Merge just enough for this row, retaining movie-first ties.
+            ordered = heapq.merge(self.newest.get("movie", ()), self.newest.get("series", ()),
+                                  key=lambda i: -added_of(i))
+            newest = list(itertools.islice(ordered, max(0, size)))
             if len(newest) >= 4:
                 self.section(T("Nieuw toegevoegd"), newest)
 
@@ -2100,12 +2159,28 @@ class Zono:
                     "groups": groups_rows, "because": because_row, "country": country_rows, "top": top_row,
                     "movies": movies_row, "series": series_row, "live": live_row, "newest": newest_row,
                     "genres": genre_rows}
-        for key, on in self.home_layout():
-            if on:
-                builders[key]()
-        tools = tk.Frame(self.content, bg=BG)
-        Pill(tools, T("Ontdekken aanpassen"), self.edit_home, kind="ghost", icon="pencil", h=40, padx=16).pack(side="left")
-        self.defer(lambda: tools.pack(anchor="w", padx=S(44), pady=(S(10), S(40))) if tools.winfo_exists() else None)
+        rows = iter(key for key, on in self.home_layout() if on)
+
+        def finish():
+            tools = tk.Frame(self.content, bg=BG)
+            Pill(tools, T("Ontdekken aanpassen"), self.edit_home, kind="ghost", icon="pencil", h=40, padx=16).pack(side="left")
+            tools.pack(anchor="w", padx=S(44), pady=(S(10), S(40)))
+
+        def later(key):
+            builders[key]()
+            following = next(rows, None)
+            self.defer(finish if following is None else lambda: later(following))
+
+        # Build the leading welcome/continue cards immediately. For a custom layout, never reorder its rows.
+        # Row selection itself (genres, recommendations, regional groupings) used to run synchronously
+        # even though its widgets were deferred. Yield before doing any of that scanning.
+        for key in rows:
+            if key not in ("welcome", "resume"):
+                self.defer(lambda first=key: later(first))
+                break
+            builders[key]()
+        else:
+            self.defer(finish)
 
     def edit_home(self):
         """Choose which rows Ontdekken shows, in which order, and what the big banner shows."""
@@ -2862,14 +2937,48 @@ class Zono:
             panel.bind("<Destroy>", lambda event: future.cancel() if event.widget is panel else None, add="+")
 
     def show_detail(self, item):
+        # A related title can lead to another detail page: keep the original catalogue, not the detail.
+        query = self.query.get()
+        if self.detail_item is None and (query.strip() or self.tab in ("movie", "series")):
+            profile = self.profile or {}
+            self.detail_origin = (profile.get("id"), data.active_source(profile), self.tab, self.category,
+                                  query, self.limit, self.canvas.canvasy(0))
         self.detail_item = item
         if self.query.get():
             self.query.set("")
         self.reset_view()
 
     def back(self):
+        origin, self.detail_origin = self.detail_origin, None
         self.detail_item = None
-        self.reset_view()
+        profile = self.profile or {}
+        if not origin or origin[:3] != (profile.get("id"), data.active_source(profile), self.tab):
+            self.reset_view()
+            return
+        _, _, _, self.category, query, self.limit, top = origin
+        if self.query.get() != query:
+            self.query.set(query)
+        self.cancel_search_reset()  # restoring the query is not a new search
+        self.render()
+        page = self.content
+        self.catalogue_return_scroll = (None,)  # no auto-pagination during the initial restore
+
+        def restore():
+            if self.content is not page:
+                return
+            if self.deferred:
+                self.defer(restore)  # all previously loaded rows need to exist before setting the offset
+                return
+            self.root.update_idletasks()
+            if self.content is not page:
+                return
+            self.content_resized()
+            box = self.canvas.bbox(self.viewport)
+            if box and box[3] > box[1]:
+                self.canvas.yview_moveto((top - box[1]) / (box[3] - box[1]))
+            self.catalogue_return_scroll = (self.canvas.canvasy(0),)
+
+        self.defer(restore)
 
     def scroll_to_episodes(self):
         if self.episode_anchor and self.episode_anchor.winfo_exists():
@@ -3128,7 +3237,7 @@ class Zono:
                              "Download Zono opnieuw via zono.be."), "close")
             elif not quiet:
                 self.toast(T("Zoeken naar updates lukte niet: {}").format(error_text(error)), "close")
-        self.run(work, done, failed, executor=self.update_workers)
+        self.run(work, done, failed, executor=self.update_workers, source_scoped=False)
 
     def show_update_progress(self, percent):
         self.update_state = "downloading"
@@ -3154,7 +3263,8 @@ class Zono:
 
     # ---------------------------------------------------------------- linking with Zono on a TV (src/sync.py)
     def sync_secret(self):
-        if not self.preferences.get("sync", True):
+        if (not self.preferences.get("sync", True)
+                or data.active_source(getattr(self, "profile", None) or {}) != data.PRIMARY_SOURCE):
             return ""
         code = self.preferences.get("sync_code", "")
         return sync.link_secret(code) if code else sync.secret_for(self.source)
@@ -3338,7 +3448,8 @@ class Zono:
         report = health.report(len(getattr(self, "raw_library", []) or []))
         self.run(lambda: telemetry.ping(VERSION, i18n.CODE, health=report),
                  lambda sent: sent and health.sent(),
-                 lambda error: trace(f"statistiek niet verstuurd: {type(error).__name__}"), executor=self.background_workers)
+                 lambda error: trace(f"statistiek niet verstuurd: {type(error).__name__}"),
+                 executor=self.background_workers, source_scoped=False)
 
     def report_problem(self, prefill=""):
         """Send a message and (if the user agrees) the log to support@zono.be, from inside the app."""
@@ -3513,7 +3624,7 @@ class Zono:
             card = self.notes_panel(T("Bijgewerkt naar Zono {}").format(VERSION),
                                     T("Dit is er nieuw of opgelost in deze versie."), notes,
                                     [(T("Verder kijken"), close, "primary", "check")])
-        self.run(work, done, lambda _: None)
+        self.run(work, done, lambda _: None, source_scoped=False)
 
     def refresh_update_status(self, error=None):
         button = getattr(self, "nav", {}).get("updates")
@@ -3613,6 +3724,11 @@ class Zono:
 
     def picture(self, item, loader, wide=False, first=None):
         """`loader(url)` for the title's own picture, then for its spare pictures, until one loads."""
+        # A caller on the UI thread needs no queue hop; scoped workers must never
+        # remember old artwork under a newly active source.
+        generation = getattr(getattr(self, "worker_scope", None), "generation", None)
+        if generation is not None and generation != self.source_generation:
+            return None
         tried = []
         for url in [first, art_url(item, "image")] if first else [art_url(item, "image")]:
             if url and url not in tried:
@@ -3620,12 +3736,18 @@ class Zono:
                 image = safe(loader, url)
                 if image is not None:
                     return image
+        if generation is not None and generation != self.source_generation:
+            return None
         for url in self.spare_pictures(item, wide):
             if url not in tried:
                 tried.append(url)
                 image = safe(loader, url)
                 if image is not None:
-                    self.remember_picture(item, url)
+                    if generation is None:
+                        self.remember_picture(item, url)
+                    else:
+                        self.call_soon(lambda u=url: generation == self.source_generation
+                                       and self.remember_picture(item, u))
                     return image
         return None
 
@@ -4333,7 +4455,7 @@ class Zono:
         recorder = self.recorders.pop(entry["id"], None)
         if recorder:
             finish = lambda _=None: self.finish_recording(entry, stopped=True)
-            self.run(recorder.close, finish, finish)  # VLC may need a moment to stop: not on the screen
+            self.run(recorder.close, finish, finish, source_scoped=False)  # VLC may need a moment to stop: not on the screen
         else:
             self.recordings = [r for r in self.recordings if r is not entry]
             self.save_recordings()
@@ -4476,7 +4598,7 @@ class Zono:
                 elif now >= entry["end"] + 120 or recorder.state() in (6, 7):
                     self.recorders.pop(entry["id"], None)
                     finish = lambda _=None, e=entry: self.finish_recording(e)
-                    self.run(recorder.close, finish, finish)
+                    self.run(recorder.close, finish, finish, source_scoped=False)
         if changed:
             self.save_recordings()
             if self.tab == "downloads":
@@ -4640,6 +4762,11 @@ class Zono:
         Pill(actions, T("TV-gids"), lambda: self.select("guide"), kind="ghost", icon="guide", h=42, padx=18).pack(side="left")
         big.set_enabled(False)
         fav.set_enabled(False)
+        recovery = tk.Frame(info, bg=BG)
+        connection_status = label(recovery, "", 10, ACCENT_SOFT, BG)
+        connection_status.pack(side="left")
+        retry_button = Pill(recovery, T("Nu opnieuw proberen"), lambda: self.retry_now(self.session),
+                            kind="ghost", icon="refresh", h=34)
 
         def layout(width=None):
             if not frame.winfo_exists():
@@ -4751,12 +4878,24 @@ class Zono:
                 idle_text.configure(text=T("Deze zender kan niet worden geopend."))
 
             def watch(session):
-                if not idle_text.winfo_exists():
+                if not recovery.winfo_exists():
                     return False
-                if session and session["item"] is item and session.get("failed") and not session.get("reconnecting"):
-                    idle_text.configure(text=T("Deze zender kan niet worden afgespeeld."))
-                    self.stop_playback()
+                active = session is not None and session["item"] is item
+                message = self.reconnect_status(session) if active else ""
+                if message:
+                    if connection_status.cget("text") != message:
+                        connection_status.configure(text=message)
+                    if session.get("failed"):
+                        if not retry_button.winfo_manager():
+                            retry_button.pack(side="left", padx=(S(10), 0))
+                    else:
+                        retry_button.pack_forget()
+                    if not recovery.winfo_manager():
+                        recovery.pack(anchor="w", pady=(S(10), 0))
+                else:
+                    recovery.pack_forget()
                 return True
+            recovery.pack_forget()
             self.listeners["slot"] = watch
             for child in programs.winfo_children():
                 child.destroy()
@@ -5441,10 +5580,10 @@ class Zono:
                 summary = T('M3U-afspeellijst  ·  {} titels').format(number(len(self.library)))
             else:
                 summary = T("Nog geen provider gekoppeld.")
-            provider = self.panel(area, T("Provider"), summary)
+            provider = self.panel(area, T("Bronnen"), summary)
             buttons = tk.Frame(provider, bg=PANEL)
             buttons.pack(anchor="w", pady=(S(16), 0))
-            Pill(buttons, T("Provider koppelen"), self.configure_source, kind="ghost", icon="wifi", h=40).pack(side="left")
+            Pill(buttons, T("Bronnen beheren"), self.show_sources, kind="ghost", icon="wifi", h=40).pack(side="left")
             if self.source:
                 Pill(buttons, T("Bibliotheek vernieuwen"), lambda: self.refresh_library(False), kind="ghost", icon="refresh",
                      h=40).pack(side="left", padx=S(10))
@@ -5501,31 +5640,35 @@ class Zono:
                  kind="quiet", icon="next", h=38, padx=14).pack(side="left", padx=S(10))
 
         linked = self.panel(area, T("Je andere toestellen"))
-        self.switch_row(linked, T("Verder kijken op al je toestellen"),
-                        T("Waar je was, je favorieten en je laatste zender, op je pc, LG en Android TV met hetzelfde "
-                          "abonnement. Versleuteld: zono.be kan het niet lezen."),
-                        "sync", True, after=lambda on: self.sync_now() if on else None)
-        code_var = tk.StringVar(value=self.preferences.get("sync_code", ""))
-        self.field(linked, T("Koppelcode (leeg: automatisch via je abonnement)"), code_var, False)
-        label(linked, T("Deel je je abonnement met anderen, of gebruik je een afspeellijst? Maak dan een koppelcode en vul "
-                        "dezelfde code in op je tv (Instellingen › Koppelcode)."), 9, MUTED, PANEL, wraplength=S(640),
-              justify="left").pack(anchor="w", pady=(S(6), 0))
-        row = tk.Frame(linked, bg=PANEL)
-        row.pack(anchor="w", pady=(S(12), 0))
+        if data.active_source(self.profile or {}) != data.PRIMARY_SOURCE:
+            label(linked, T("Synchronisatie met andere toestellen is alleen beschikbaar voor de oorspronkelijke bron."),
+                  10, MUTED, PANEL, wraplength=S(620), justify="left").pack(anchor="w", pady=(S(10), 0))
+        else:
+            self.switch_row(linked, T("Verder kijken op al je toestellen"),
+                            T("Waar je was, je favorieten en je laatste zender, op je pc, LG en Android TV met hetzelfde "
+                              "abonnement. Versleuteld: zono.be kan het niet lezen."),
+                            "sync", True, after=lambda on: self.sync_now() if on else None)
+            code_var = tk.StringVar(value=self.preferences.get("sync_code", ""))
+            self.field(linked, T("Koppelcode (leeg: automatisch via je abonnement)"), code_var, False)
+            label(linked, T("Deel je je abonnement met anderen, of gebruik je een afspeellijst? Maak dan een koppelcode en vul "
+                            "dezelfde code in op je tv (Instellingen › Koppelcode)."), 9, MUTED, PANEL, wraplength=S(640),
+                  justify="left").pack(anchor="w", pady=(S(6), 0))
+            row = tk.Frame(linked, bg=PANEL)
+            row.pack(anchor="w", pady=(S(12), 0))
 
-        def save_code(value=None):
-            value = (code_var.get() if value is None else value).upper()
-            clean = "".join(ch for ch in value if ch.isalnum())
-            if clean and len(clean) != 16:
-                self.toast(T("Een koppelcode heeft 16 tekens."), "close")
-                return
-            code = "-".join(clean[i:i + 4] for i in range(0, 16, 4)) if clean else ""
-            code_var.set(code)
-            self.set_pref("sync_code", code, T("Koppelcode bewaard") if code else T("Weer automatisch gekoppeld"))
-            self.sync_now()
-        Pill(row, T("Opslaan"), save_code, kind="ghost", icon="check", h=38, padx=16).pack(side="left")
-        Pill(row, T("Nieuwe koppelcode"), lambda: save_code(sync.new_link_code()), kind="quiet", icon="refresh", h=38,
-             padx=14).pack(side="left", padx=S(10))
+            def save_code(value=None):
+                value = (code_var.get() if value is None else value).upper()
+                clean = "".join(ch for ch in value if ch.isalnum())
+                if clean and len(clean) != 16:
+                    self.toast(T("Een koppelcode heeft 16 tekens."), "close")
+                    return
+                code = "-".join(clean[i:i + 4] for i in range(0, 16, 4)) if clean else ""
+                code_var.set(code)
+                self.set_pref("sync_code", code, T("Koppelcode bewaard") if code else T("Weer automatisch gekoppeld"))
+                self.sync_now()
+            Pill(row, T("Opslaan"), save_code, kind="ghost", icon="check", h=38, padx=16).pack(side="left")
+            Pill(row, T("Nieuwe koppelcode"), lambda: save_code(sync.new_link_code()), kind="quiet", icon="refresh", h=38,
+                 padx=14).pack(side="left", padx=S(10))
 
         updates = self.panel(area, T("Updates"))
         if STORE:
@@ -5622,10 +5765,72 @@ class Zono:
         entry.bind("<FocusOut>", lambda _: border.configure(highlightbackground=LINE))
         return entry
 
-    def configure_source(self):
-        if self.profile and self.profile.get("kids"):
+    def show_sources(self):
+        if not self.profile or self.profile.get("kids"):
             self.toast(T("Niet beschikbaar in een kinderprofiel"), "lock")
             return
+        profile = self.profile
+        rows = data.profile_sources(profile)
+        window = self.sheet(540, 0)
+        frame = tk.Frame(window, bg=SIDE, padx=S(32), pady=S(28))
+        frame.pack(fill="both", expand=True)
+        label(frame, T("Bronnen"), 20, TEXT, SIDE, True).pack(anchor="w")
+        label(frame, T("Elke bron houdt eigen favorieten, kijkvoortgang en lijsten bij."), 10, MUTED, SIDE,
+              wraplength=S(456), justify="left").pack(anchor="w", pady=(S(4), S(10)))
+        active = data.active_source(profile)
+
+        def activate(key):
+            if self.profile is not profile or self.recorders or self.download_jobs:
+                self.toast(T("Even geduld: er loopt nog een opname of download"), "close")
+                return
+            previous = profile.get("active_source")
+            profile["active_source"] = key
+            try:
+                data.save_profiles(self.profiles)
+            except OSError as error:
+                if previous is None:
+                    profile.pop("active_source", None)
+                else:
+                    profile["active_source"] = previous
+                self.toast(error_text(error), "close")
+                return
+            window.close()
+            self.enter_profile(profile, verified=True)
+
+        for entry in rows:
+            key = entry["id"]
+            name = entry["name"] or T("Oorspronkelijke bron")
+            row = tk.Frame(frame, bg=SIDE)
+            row.pack(fill="x", pady=S(3))
+            label(row, name, 11, TEXT, SIDE, True, wraplength=S(270), justify="left").pack(side="left")
+            if key == active:
+                label(row, T("Actief"), 10, SOFT, SIDE).pack(side="right")
+            else:
+                Pill(row, T("Wisselen"), lambda k=key: activate(k), icon="swap", h=32,
+                     kind="ghost").pack(side="right")
+        if self.source:
+            Pill(frame, T("Wachtwoord wijzigen"), lambda: self.configure_source(current=True), kind="ghost",
+                 icon="pencil", h=36).pack(anchor="w", pady=(S(10), 0))
+        if not self.raw_library:
+            Pill(frame, T("Provider koppelen"), lambda: self.configure_source(current=True), kind="ghost",
+                 icon="wifi", h=40).pack(anchor="w", pady=(S(12), 0))
+        elif len(rows) < data.MAX_SOURCES:
+            Pill(frame, T("Bron toevoegen"), lambda: self.configure_source(add=True), kind="primary",
+                 icon="wifi", h=40).pack(anchor="w", pady=(S(12), 0))
+
+    def configure_source(self, add=False, current=False):
+        if not self.profile or self.profile.get("kids"):
+            self.toast(T("Niet beschikbaar in een kinderprofiel"), "lock")
+            return
+        profile = self.profile
+        rows = data.profile_sources(profile)
+        if not (add or current) and (self.raw_library or len(rows) > 1):
+            self.show_sources()
+            return
+        if add and len(rows) >= data.MAX_SOURCES:
+            return
+        state_path = data.STATE
+        update_password = bool(current and self.source)
         window = self.sheet(560, 640)
         frame = tk.Frame(window, bg=SIDE, padx=S(34), pady=S(30))
         frame.pack(fill="both", expand=True)
@@ -5633,15 +5838,19 @@ class Zono:
         label(frame, T("Koppel je IPTV-abonnement via Xtream Codes of een M3U-afspeellijst. "
                      "Je wachtwoord wordt versleuteld bewaard op deze computer."), 10, MUTED, SIDE,
               wraplength=S(480), justify="left").pack(anchor="w", pady=(S(4), S(18)))
-        mode = {"value": 0 if self.source or not self.library else 1}
+        name = tk.StringVar()
+        if add:
+            self.field(frame, T("Naam van de bron"), name)
+        mode = {"value": 0 if add or self.source or not self.library else 1}
         segment = tk.Frame(frame, bg=SIDE)
         segment.pack(anchor="w", pady=(0, S(6)))
         tabs = {}
         fields = tk.Frame(frame, bg=SIDE)
         fields.pack(fill="x")
-        values = [tk.StringVar(value=(self.source or {}).get(key, "")) for key in ("server", "user", "password")]
+        values = [tk.StringVar(value="" if add else (self.source or {}).get(key, ""))
+                  for key in ("server", "user", "password")]
         link, path = tk.StringVar(), tk.StringVar()
-        guide_link = tk.StringVar(value=str((self.state or {}).get("epg_url") or "") if not self.source else "")
+        guide_link = tk.StringVar(value=str((self.state or {}).get("epg_url") or "") if not add and not self.source else "")
 
         def switch(value=None):
             if value is not None:
@@ -5652,7 +5861,9 @@ class Zono:
                 child.destroy()
             if mode["value"] == 0:
                 for index, name in enumerate((T("Serveradres"), T("Gebruikersnaam"), T("Wachtwoord"))):
-                    self.field(fields, name, values[index], index == 2)
+                    entry = self.field(fields, name, values[index], index == 2)
+                    if update_password and index < 2:
+                        entry.configure(state="readonly", readonlybackground=PANEL)
             else:
                 self.field(fields, "M3U-link", link)
                 self.field(fields, T("Of een lokaal bestand"), path)
@@ -5663,9 +5874,10 @@ class Zono:
                         path.set(chosen)
                 Pill(fields, T("Bestand kiezen"), browse, kind="ghost", icon="folder", h=36).pack(anchor="w", pady=(S(10), 0))
                 self.field(fields, T("TV-gids: XMLTV-link (optioneel, staat soms al in de afspeellijst)"), guide_link)
-        for value, text in ((0, T("Xtream Codes")), (1, "M3U")):
-            tabs[value] = Pill(segment, text, lambda v=value: switch(v), kind="chip", h=34, px=11.5)
-            tabs[value].pack(side="left", padx=(0, S(8)))
+        if not update_password:
+            for value, text in ((0, T("Xtream Codes")), (1, "M3U")):
+                tabs[value] = Pill(segment, text, lambda v=value: switch(v), kind="chip", h=34, px=11.5)
+                tabs[value].pack(side="left", padx=(0, S(8)))
         switch()
         status = label(frame, "", 10, ACCENT_SOFT, SIDE, wraplength=S(480), justify="left")
         status.pack(anchor="w", pady=(S(16), S(10)))
@@ -5681,34 +5893,57 @@ class Zono:
         def commit(entries, source, preserve=False, guide=""):
             if not window.winfo_exists():
                 return
-            new_state = {"revision": uuid4().hex, "library": entries, "source": source}
+            if self.recorders or self.download_jobs:
+                fail(ValueError(T("Even geduld: er loopt nog een opname of download")))
+                return
+            if not add and self.refreshing:
+                fail(ValueError(T("Wacht tot de bibliotheek bijgewerkt is.")))
+                return
+            revision = self.state.get("revision") if preserve else uuid4().hex
+            new_state = {"revision": revision, "library": entries, "source": source}
             if guide:
                 new_state["epg_url"] = guide
             if preserve:
-                new_state.update(favorites=self.favorites, progress=self.progress)
+                new_state.update(favorites=dict(self.favorites), progress=dict(self.progress))
+            new_id = uuid4().hex if add else None
+            target = data.source_folder(profile, new_id) / "library.json" if add else state_path
+            new_name = name.get().strip()[:48]
+            # Do not let a new source bypass an existing content restriction.
+            hidden = self.preferences.get("hidden_words", "")
 
             def done(_):
-                self.state, self.source = new_state, source
-                self.set_library(entries)
-                self.favorites = new_state.get("favorites", {})
-                self.progress = new_state.get("progress", {})
-                self.hero_art.clear()
-                self.guide_cache.clear()
-                self.epg, self.epg_loading = None, False
-                self.epg_generation += 1
-                self.load_epg(force=True)
-                self.stop_playback()
+                if add:
+                    old_rows, old_active = profile.get("sources"), profile.get("active_source")
+                    profile.update(sources=rows[1:] + [{"id": new_id, "name": new_name}], active_source=new_id)
+                    try:
+                        data.save_profiles(self.profiles)
+                    except OSError as error:
+                        for key, old in (("sources", old_rows), ("active_source", old_active)):
+                            if old is None:
+                                profile.pop(key, None)
+                            else:
+                                profile[key] = old
+                        save_failed(error)
+                        return
                 window.close()
-                self.select("home")
+                self.enter_profile(profile, verified=True)
                 self.toast(T('Bibliotheek geladen  ·  {} titels').format(number(len(entries))) if entries else T("Provider gewist"))
-            window.closable = False
+
+            def save():
+                if add and hidden:
+                    data.write_json(target.with_name("preferences.json"), {"hidden_words": hidden})
+                data.save_state(new_state, target)
 
             def save_failed(error):
                 window.closable = True
                 fail(error)
-            self.run(lambda: data.save_state(new_state), done, save_failed, executor=self.background_workers)
+            window.closable = False
+            self.run(save, done, save_failed, executor=self.background_workers)
 
         def submit():
+            if add and not name.get().strip():
+                fail(ValueError(T("Geef de bron een naam.")))
+                return
             source = dict(zip(("server", "user", "password"), (v.get().strip() for v in values))) if mode["value"] == 0 else None
             local, remote = path.get().strip(), link.get().strip()
             start.set_enabled(False)
@@ -5745,7 +5980,7 @@ class Zono:
                 if not entries:
                     fail(ValueError(T("De bron bevat geen herkenbare titels.")))
                 else:
-                    commit(entries, source, bool(source and source == self.source), guide)
+                    commit(entries, source, update_password, guide)
             self.run(load, loaded, fail)
 
         def erase():
@@ -5756,7 +5991,8 @@ class Zono:
         start = Pill(actions, T("Bibliotheek laden"), submit, kind="primary", h=42, padx=22)
         clear = Pill(actions, T("Bron wissen"), erase, kind="danger", h=42, padx=20)
         start.pack(side="left", padx=(0, S(10)))
-        clear.pack(side="left")
+        if not (add or update_password or len(rows) > 1):
+            clear.pack(side="left")
 
     def save_activity(self):
         data.save_activity(self.state, self.favorites, self.progress)
@@ -6159,7 +6395,7 @@ class Zono:
         text = self.search_var.get().strip()
         self.close_search()
         if text:
-            self.detail_item = None
+            self.detail_item = self.detail_origin = None
             self.query.set(text)
 
     def load_thumb(self, widget, item, size, executor=None):
@@ -6336,8 +6572,12 @@ class Zono:
             offline = item.get("file") or self.downloaded_file(item.get("id"))
             url = Path(offline).as_uri() if offline and Path(offline).is_file() else data.check_url(item["url"])
             options = self.play_options()
+            self.cancel_reconnect()
             self.close_buffer()
+            if self.sleep_episode is not None:
+                self.cancel_sleep_timer()  # a manually selected title is not the episode that was armed
             self.session = None
+            self.media_keys.set_playback(None)
             self.clear_live_buffers()
             buffer = None
             seconds = self.buffer_minutes() * 60
@@ -6436,17 +6676,51 @@ class Zono:
         options.append(":avcodec-hw=any" if self.preferences.get("hw_decode", True) else ":avcodec-hw=none")
         return options
 
+    def cancel_reconnect(self):
+        if self.reconnect_job is not None:
+            self.root.after_cancel(self.reconnect_job)
+            self.reconnect_job = None
+
+    def reconnect_status(self, session):
+        """Keep status visible until playback resumes or the viewer changes channels."""
+        if session.get("reconnecting"):
+            return T('Verbinding weggevallen · opnieuw verbinden ({}/3)').format(session["retries"])
+        if session.get("recovering"):
+            return T("Verbinding herstellen…")
+        if session.get("failed"):
+            return T("Verbinding weggevallen.")
+        return ""
+
     def schedule_reconnect(self, session):
+        if self.session is not session:
+            return
+        self.cancel_reconnect()
+        session["recovering"] = False
         if self.preferences.get("reconnect", True) and session["retries"] < 3:
             session["retries"] += 1
             session["reconnecting"] = True
-            self.toast(T('Verbinding weggevallen · opnieuw verbinden ({}/3)').format(session['retries']), "refresh")
-            self.reconnect_job = self.root.after(1500, lambda: self.retry(session))
+            if not session["live"]:
+                self.toast(self.reconnect_status(session), "refresh")
+
+            def auto_retry():
+                if self.session is session:
+                    self.reconnect_job = None
+                    self.retry(session)
+
+            self.reconnect_job = self.root.after(1500, auto_retry)
             return
         session["reconnecting"] = False
         busy = bool(self.recorders) or (self.remote.running and self.remote.converter)
         self.toast(T("Deze stream start niet · ") + (T("er loopt nog een opname of een stream naar je telefoon")
                                                   if busy else T("probeer een andere zender of herstart Zono")), "close")
+
+    def retry_now(self, session):
+        if session is None or self.session is not session or not self.engine or not session.get("failed"):
+            return
+        self.cancel_reconnect()
+        if session["retries"] >= 3:
+            session["retries"] = 0  # one explicit request starts a new retry budget
+        self.retry(session)
 
     def retry(self, session):
         if self.session is not session:
@@ -6475,10 +6749,36 @@ class Zono:
             self.schedule_reconnect(session)
             return
         self.arm_series_tracks(session, reopened=True)
-        session.update(failed=False, ended=False, state=None, reconnecting=False)
+        session.update(failed=False, ended=False, state=None, reconnecting=False, recovering=session["live"])
         session.pop("playing_since", None)
 
-    def stop_playback(self):
+    def cancel_sleep_timer(self):
+        self.sleep_deadline = self.sleep_episode = None
+
+    def set_sleep_timer(self, minutes=None):
+        if not self.session:
+            return False
+        if minutes is None:
+            if self.session["live"] or not (self.session["item"].get("series")
+                                            or self.session["item"].get("series_sid")):
+                return False
+            self.sleep_episode = self.session
+            self.sleep_deadline = None
+        else:
+            if minutes not in (15, 30, 60, 90):
+                raise ValueError("Unsupported sleep timer duration")
+            self.sleep_deadline = monotonic() + minutes * 60
+            self.sleep_episode = None
+        return True
+
+    def finish_sleep_timer(self, ended=False):
+        self.stop_playback(ended=ended)
+        self.toast(T("Slaaptimer: afspelen gestopt"), "clock")
+
+    def stop_playback(self, *, ended=False):
+        self.cancel_sleep_timer()
+        self.cancel_reconnect()
+        self.media_keys.set_playback(None)
         if self.pip_window is not None:
             window, self.pip_window = self.pip_window, None
             self.listeners.pop("pip", None)
@@ -6487,7 +6787,7 @@ class Zono:
             except tk.TclError:
                 pass
         if self.session and not self.session["live"]:
-            self.remember_progress()
+            self.remember_progress(ended=ended)
         if self.engine:
             self.engine.stop()
         self.close_buffer()
@@ -6499,6 +6799,10 @@ class Zono:
         self.place_stage()
         if self.tab == "live" and not self.detail_item:
             self.render()
+
+    def toggle_media_key(self):
+        if self.session and self.engine and self.engine.media_player_get_state(self.engine.player) in (3, 4):
+            self.toggle_pause()
 
     def toggle_pause(self):
         session = self.session
@@ -6753,6 +7057,12 @@ class Zono:
         session = self.session
         if not session or not self.engine:
             return
+        sleep_after_episode = self.sleep_episode is session
+        if sleep_after_episode:
+            session.pop("count_until", None)
+        if self.sleep_deadline is not None and monotonic() >= self.sleep_deadline:
+            self.finish_sleep_timer()
+            return
         engine = self.engine
         if session.get("await_buffer"):
             buffer = session.get("buffer")
@@ -6784,8 +7094,12 @@ class Zono:
                 self.tick_job = self.root.after(500, self.session_tick)
                 return
         state = engine.media_player_get_state(engine.player)
+        if state == 6 and sleep_after_episode:
+            self.finish_sleep_timer(ended=True)
+            return
         session["state"] = state
         session["view_state"] = state
+        self.media_keys.set_playback(session if state in (3, 4) else None)
         buffer = session.get("buffer")
         if buffer is not None and buffer.local:
             if state == 3 and session.get("pause_when_ready"):
@@ -6800,6 +7114,7 @@ class Zono:
                 except (OSError, ValueError):
                     pass
         if state == 3:
+            session.pop("recovering", None)
             if playback := session.get("series_tracks"):
                 playback.apply(engine)
             if session["resume"] and engine.media_player_get_length(engine.player) > 0:
@@ -6833,7 +7148,8 @@ class Zono:
             # the credits, like Netflix: from the last minute (or last 3 %) a "Volgende aflevering" button on the
             # picture; in the last 15 seconds it counts down and starts the next episode by itself
             session["upnext_show"] = length > 300 and 0 < left <= max(60, length * 0.03)
-            if session["upnext_show"] and state == 3 and left <= 15 and not session.get("count_until") \
+            if session["upnext_show"] and state == 3 and left <= 15 and not sleep_after_episode \
+                    and not session.get("count_until") \
                     and self.preferences.get("autonext", True):
                 session["count_until"] = monotonic() + max(3, left)
         if session.get("count_until") and monotonic() >= session["count_until"]:
@@ -6989,6 +7305,11 @@ class Zono:
         if grow is None or getattr(self, "grow_job", None) or self.deferred:
             return  # still building the page: it is short for a moment, that is not "scrolled to the end"
         try:
+            if self.catalogue_return_scroll is not None:
+                saved, = self.catalogue_return_scroll
+                if saved is None or saved == self.canvas.canvasy(0):
+                    return  # restoring the old position must not load a new page by itself
+                self.catalogue_return_scroll = None  # normal auto-pagination resumes once the user scrolls
             bottom = self.canvas.yview()[1]
             box = self.canvas.bbox("all")
         except tk.TclError:
@@ -7238,6 +7559,8 @@ class Zono:
         Pill(header, "", lambda: close(), kind="bare", icon="back", h=46, bg="#000000").pack(side="left")
         Pill(header, "", lambda: self.stop_playback(), kind="bare", icon="close", h=46, bg="#000000").pack(side="right")
         status = label(header, "", 10, ACCENT_SOFT, "#000000", wraplength=S(420), justify="right")
+        retry_button = Pill(header, T("Nu opnieuw proberen"), lambda: self.retry_now(session),
+                            kind="ghost", icon="refresh", h=32, bg="#000000")
         status.pack(side="right", padx=S(12))
 
         def switch_to(other):
@@ -7252,7 +7575,8 @@ class Zono:
             except tk.TclError:
                 pass
             if flag:
-                header.pack_forget()
+                if not live or not self.reconnect_status(session):
+                    header.pack_forget()
                 schedule_hide()
             else:
                 # in full screen the controls may be hidden (unpacked): put them back first, then the header above them
@@ -7455,6 +7779,49 @@ class Zono:
                 original_render(devices if devices is not None else state.get("devices"), searching)
             search()
 
+        def toggle_sleep_timer():
+            if state.get("panel") == "sleep":
+                close_panel()
+                return
+            close_panel()
+            panel = floating_panel(390)
+            state["guide"], state["panel"] = panel, "sleep"
+            self.queue_place()
+            top = tk.Frame(panel, bg=SIDE)
+            top.pack(fill="x")
+            label(top, T("Slaaptimer"), 14, TEXT, SIDE, True).pack(side="left")
+            Pill(top, "", close_panel, kind="ghost", icon="close", h=32).pack(side="right")
+            description = T("Niet ingesteld")
+            if self.sleep_episode is session:
+                description = T("Stopt na deze aflevering")
+            elif self.sleep_deadline is not None:
+                remaining = max(1, int((self.sleep_deadline - monotonic() + 59) // 60))
+                description = T("Stopt over ongeveer {} min").format(remaining)
+            label(panel, description, 10, MUTED, SIDE).pack(anchor="w", pady=(S(4), S(10)))
+
+            def select_timer(minutes):
+                if self.set_sleep_timer(minutes):
+                    sleep_button.update_pill(kind="accent")
+                    close_panel()
+                    self.toast(T("Slaaptimer ingesteld"), "clock")
+
+            row = tk.Frame(panel, bg=SIDE)
+            row.pack(fill="x")
+            for minutes in (15, 30, 60, 90):
+                Pill(row, f"{minutes} min", lambda m=minutes: select_timer(m),
+                     kind="ghost", h=34, padx=8).pack(side="left", padx=(0, S(4)))
+            if not live and (item.get("series") or item.get("series_sid")):
+                Pill(panel, T("Na deze aflevering"), lambda: select_timer(None),
+                     kind="ghost", h=34).pack(anchor="w", pady=(S(6), 0))
+            if self.sleep_deadline is not None or self.sleep_episode is session:
+                def cancel():
+                    self.cancel_sleep_timer()
+                    sleep_button.update_pill(kind="bare")
+                    close_panel()
+                    self.toast(T("Slaaptimer geannuleerd"), "clock")
+                Pill(panel, T("Slaaptimer annuleren"), cancel,
+                     kind="ghost", h=34).pack(anchor="w", pady=(S(6), 0))
+
         def toggle_tracks():
             if state.get("panel") == "tracks":
                 close_panel()
@@ -7568,7 +7935,8 @@ class Zono:
                         body.after(800, lambda: fill(99))
                     else:
                         online_failed(ValueError(T("Dit bestand kon niet als ondertitel worden geladen.")))
-                self.run(lambda: subtitles.download(key, result, data.STATE.parent / "subtitles"), loaded, online_failed)
+                folder = data.STATE.parent / "subtitles"
+                self.run(lambda: subtitles.download(key, result, folder), loaded, online_failed)
 
             def online_failed(error):
                 limit = isinstance(error, subtitles.LimitReached)
@@ -7809,6 +8177,10 @@ class Zono:
         Pill(right, "", lambda: set_full(not state["full"]), icon="expand", **bare).pack(side="right", padx=(S(6), 0))
         if not live and self.engine and getattr(self.engine, "extras", {}).get("media_player_set_rate"):
             Pill(right, "", lambda: speed_menu(), icon="speed", **bare).pack(side="right", padx=(S(6), 0))
+        sleep_active = self.sleep_deadline is not None or self.sleep_episode is session
+        sleep_button = Pill(right, "", toggle_sleep_timer, icon="clock", h=48, bg=black,
+                            kind="accent" if sleep_active else "bare")
+        sleep_button.pack(side="right", padx=(S(6), 0))
         Pill(right, "", toggle_tracks, icon="cc", **bare).pack(side="right", padx=(S(6), 0))
         if not live and item.get("series") and len(session["playlist"]) > 1:
             Pill(right, "", lambda: toggle_episodes(), icon="series", **bare).pack(side="right", padx=(S(6), 0))
@@ -8009,7 +8381,23 @@ class Zono:
                 wanted = "live" if behind < 5 else "ghost"
                 if live_button.opts["kind"] != wanted:
                     live_button.update_pill(kind=wanted, text="LIVE" if behind < 5 else T("Naar live"))
-            if current.get("count_until"):
+            connection = self.reconnect_status(current) if live else ""
+            if live and current.get("failed"):
+                if not retry_button.winfo_manager():
+                    retry_button.pack(side="right", padx=(S(10), 0))
+            else:
+                retry_button.pack_forget()
+            if state["full"]:
+                if connection and not header.winfo_manager():
+                    anchor = controls if controls.winfo_manager() == "pack" else video
+                    header.pack(side="top", fill="x", before=anchor)
+                    self.queue_place()
+                elif not connection and header.winfo_manager():
+                    header.pack_forget()
+                    self.queue_place()
+            if connection:
+                status.configure(text=connection)
+            elif current.get("count_until"):
                 status.configure(text=T('Volgende aflevering over {} s').format(max(0, int(current['count_until'] - monotonic()) + 1)))
             elif current.get("failed"):
                 status.configure(text=T("Deze stream kan niet worden afgespeeld. Probeer een andere titel."))
@@ -8410,6 +8798,7 @@ class Zono:
 
     def session_ending(self):
         """Windows is shutting down or logging off: keep what matters and do not count it as a crash next time."""
+        self.media_keys.close()
         health.save()
         try:
             if self.session and not self.session["live"]:
@@ -8447,6 +8836,7 @@ class Zono:
             pass
 
     def _close_everything(self):
+        self.cancel_sleep_timer()
         try:
             self.root.withdraw()  # disappear at once, even if a stream takes a moment to stop
         except tk.TclError:
@@ -8462,6 +8852,7 @@ class Zono:
                 action()
             except Exception:
                 self.report_error(*sys.exc_info())
+        step(self.cancel_reconnect)
         if self.session and not self.session["live"]:
             step(self.remember_progress)
         if self.engine:
@@ -8848,10 +9239,12 @@ def main():
     cover = splash(root)
     trace("startscherm getoond")
     Zono(root, data.load_profiles())
-    # the first moment the screen is idle again: Zono can be used
-    root.after_idle(lambda: health.timing("start_ms", (perf_counter() - STARTED) * 1000))
+    # Reveal the initial interactive screen at the first idle, without a fixed splash delay.
+    def reveal():
+        cover.destroy()
+        health.timing("start_ms", (perf_counter() - STARTED) * 1000)
     cover.lift()
-    root.after(250, cover.destroy)
+    root.after_idle(reveal)
     root.mainloop()
     stop_crash_watch()
     if RESTART_EXE:  # an update: the newly installed Zono.exe takes over
