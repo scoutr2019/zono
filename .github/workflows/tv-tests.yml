@@ -37,13 +37,12 @@ jobs:
           const launch = chromium.launch.bind(chromium);
           chromium.launch = (options = {}) => launch({ ...options, executablePath: process.env.ZONO_CHROME });
           JS
-            echo "NODE_OPTIONS=--require=$PWD/.tv-tools/use-chrome.cjs" >> "$GITHUB_ENV"
           else
             .tv-tools/node_modules/.bin/playwright install --with-deps chromium
           fi
-          if ! command -v ffmpeg >/dev/null; then sudo apt-get install -y ffmpeg; fi
-      - name: Shared TV unit tests
-        run: node --test webos/tests/*.test.js
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get update && sudo apt-get install -y ffmpeg; fi
+      - name: Shared TV and Android bridge unit tests
+        run: node --test webos/tests/*.test.js android/bridge-tests/*.test.js
       - name: Build and verify LG developer-mode IPK
         run: |
           webos/build.sh
@@ -59,6 +58,7 @@ jobs:
           echo "ZONO_ROOT=$PWD/$root" >> "$GITHUB_ENV"
       - name: Drive the packaged TV app with remote-control keys
         run: |
+          if test -f .tv-tools/use-chrome.cjs; then export NODE_OPTIONS="--require=$PWD/.tv-tools/use-chrome.cjs"; fi
           mkdir -p tv-proof
           ffmpeg -v error -f lavfi -i testsrc2=s=320x180:r=15 -t 65 -c:v libvpx -deadline realtime tv-proof/fixture.webm
           node webos/tests/e2e.js tv-proof/fixture.webm tv-proof/screens
@@ -85,7 +85,15 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Check Android SDK
-        run: sdkmanager "platforms;android-36"
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if ! test -f "$sdk/platforms/android-36/android.jar"; then
+            sdkmanager=$(find "$sdk/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -1)
+            test -n "$sdkmanager"
+            "$sdkmanager" --sdk_root="$sdk" "platforms;android-36"
+          fi
+          test -f "$sdk/platforms/android-36/android.jar"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
       - name: Test and build both Android TV editions
         working-directory: android
         run: ./gradlew --no-daemon :app:testPlayDebugUnitTest :app:testSiteDebugUnitTest :app:assemblePlayDebug :app:assembleSiteDebug :app:bundlePlayRelease

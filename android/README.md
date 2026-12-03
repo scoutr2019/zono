@@ -1,7 +1,8 @@
 # Zono TV (Android TV)
 
-First version of Zono for Android TV, Google TV, Nvidia Shield, Fire TV and Android TV boxes.
-Kotlin + Jetpack Compose, playback with Media3 (ExoPlayer). Same look and the same four languages as Zono for Windows.
+Zono for Android TV, Google TV, Nvidia Shield, Fire TV and Android TV boxes.
+The Android WebView bundles the shared LG webOS interface from `../webos`, and Media3 (ExoPlayer)
+handles native playback. The app is available in Nederlands, English, Français and Deutsch.
 
 What it does:
 
@@ -14,14 +15,18 @@ What it does:
 
 ## Build
 
-Needs JDK 17+ and the Android SDK (platform 35).
+Needs JDK 17+ and Android SDK platform 36.
 
-    ./gradlew testDebugUnitTest      # unit tests + screenshots of the screens in app/build/screens
-    ./gradlew assembleDebug          # app/build/outputs/apk/debug/app-debug.apk
+    ./gradlew :app:testPlayDebugUnitTest :app:testSiteDebugUnitTest
+    ./gradlew :app:assemblePlayDebug :app:assembleSiteDebug
 
-Release builds are signed with the Zono TV key, which is **not** in this repository:
+From the repository root, `node --test android/bridge-tests/native-video.test.js` also exercises the
+JavaScript player bridge (channel changes, retry/close and backward compatibility).
 
-    ZONO_TV_KEYSTORE=/path/zono-tv.jks ZONO_TV_KEYSTORE_PASSWORD=... ./gradlew assembleRelease
+Release builds are signed with the Zono TV key, which is **not** in this repository. Use the
+`play` AAB for Google Play, and the `site` APK for direct updates from zono.be:
+
+    ZONO_TV_KEYSTORE=/path/zono-tv.jks ZONO_TV_KEYSTORE_PASSWORD=... ./gradlew :app:bundlePlayRelease :app:assembleSiteRelease
 
 Every update must be signed with the same key, or Android refuses to install it over the old version.
 
