@@ -8,6 +8,7 @@ const path = require("path");
 const { chromium } = require("playwright");
 
 const ROOT = process.env.ZONO_ROOT || path.join(__dirname, "..");
+const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "appinfo.json"))).version;
 const VIDEO = fs.readFileSync(process.argv[2]);
 const OUT = process.argv[3];
 fs.mkdirSync(OUT, { recursive: true });
@@ -95,7 +96,7 @@ function check(ok, what) { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok
 (async () => {
   const api = await listen(provider), site = await listen(files);
   const server = "127.0.0.1:" + api.address().port, base = "http://" + server;
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(process.env.ZONO_CHROMIUM ? { executablePath: process.env.ZONO_CHROMIUM } : {});
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
@@ -354,7 +355,7 @@ function check(ok, what) { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok
     "the report has a technical overview (version, library size, memory, load time)");
   check((await page.textContent("#toast")).includes("#42"), "the report number is shown");
   await page.evaluate(() => Zono.ping()); await sleep(400);
-  check(received.ping.length === 1 && /^[0-9a-f]{32}$/.test(received.ping[0].id) && received.ping[0].version === "2.4.5", "anonymous daily ping");
+  check(received.ping.length === 1 && /^[0-9a-f]{32}$/.test(received.ping[0].id) && received.ping[0].version === VERSION, "anonymous daily ping");
   const healthSent = received.ping[0].health || {};
   check(healthSent.starts >= 1 && healthSent.library === "<1k" && typeof healthSent.error_kinds === "object", "the ping carries how Zono is doing (counts only)");
 

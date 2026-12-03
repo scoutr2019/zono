@@ -1,5 +1,13 @@
 # Wijzigingen
 
+## Zono TV 2.5.0 (LG webOS en Android TV)
+- Stel met de afstandsbediening een slaaptimer in: 15, 30, 60 of 90 minuten, of het einde van de huidige aflevering.
+- Live-tv toont de herstelstatus na een onderbreking. Druk op OK of kies ‘Nu opnieuw proberen’ om onmiddellijk opnieuw te verbinden.
+- Zono onthoudt in de bibliotheek je categorie, geladen titels, scrollpositie en geselecteerde titel wanneer je terugkeert uit de detailfiche.
+- ‘Verder kijken’ krijgt voorrang op Ontdekken. De afspeel- en pauzetoetsen op de afstandsbediening werken ook als afzonderlijke toetsen.
+- Wissel per profiel tussen het oorspronkelijke abonnement en maximaal vier extra bronnen. Extra bronnen bewaren hun kijkgegevens lokaal en afzonderlijk.
+- Android TV negeert late meldingen van een vorig kanaal of een vorige afspeelpoging.
+
 ## 2.7.0 (Windows)
 - Gebruik de Windows-mediatoets voor afspelen en pauzeren, ook als je in een ander venster werkt.
 - Stel in de speler een slaaptimer in: 15, 30, 60 of 90 minuten, of tot het einde van de huidige aflevering.
