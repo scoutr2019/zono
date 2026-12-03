@@ -757,16 +757,37 @@ def render_mark(size):
     return image.resize((size, size), LANCZOS)
 
 
-def render_round_button(base, icon, hover=False):
-    """A round floating button drawn onto `base` (what lies underneath), so no square shows around it."""
-    w, h = base.size
+def floating_backdrop(area, picture, origin, clip, fill=BG):
+    """Sample a floating control's rectangle from a clipped, potentially scrolled picture."""
+    x, y, w, h = area
+    base = Image.new("RGB", (max(1, w), max(1, h)), fill)
+    if picture is None:
+        return base
+    px, py = origin
+    cx, cy, cr, cb = clip
+    left, top = max(x, px, cx), max(y, py, cy)
+    right, bottom = min(x + w, px + picture.width, cr), min(y + h, py + picture.height, cb)
+    if right > left and bottom > top:
+        piece = picture.crop((left - px, top - py, right - px, bottom - py))
+        base.paste(piece, (left - x, top - y))
+    return base
+
+
+@lru_cache(maxsize=32)
+def _round_button_layer(w, h, icon, hover, icon_size):
     layer = Image.new("RGBA", (w * SS, h * SS), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
     fill = (58, 58, 70, 235) if hover else (30, 30, 38, 215)
-    d.ellipse((SS, SS, w * SS - SS - 1, h * SS - SS - 1), fill=fill, outline=(255, 255, 255, 40 if hover else 26), width=SS)
-    draw_icon(d, icon, w / 2 * SS, h / 2 * SS, S(18) * SS, rgba(TEXT))
+    d.ellipse((SS, SS, w * SS - SS - 1, h * SS - SS - 1), fill=fill,
+              outline=(255, 255, 255, 40 if hover else 26), width=SS)
+    draw_icon(d, icon, w / 2 * SS, h / 2 * SS, icon_size * SS, rgba(TEXT))
+    return layer.resize((w, h), LANCZOS)
+
+
+def render_round_button(base, icon, hover=False):
+    """Draw the round, antialiased foreground on the matching page pixels."""
     out = base.convert("RGBA")
-    out.alpha_composite(layer.resize((w, h), LANCZOS))
+    out.alpha_composite(_round_button_layer(*base.size, icon, hover, S(18)))
     return out.convert("RGB")
 
 
