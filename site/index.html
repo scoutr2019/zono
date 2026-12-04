@@ -165,16 +165,7 @@ h3{font-size:22px;font-weight:800;letter-spacing:-.01em}
 .stage img{transition:opacity .35s ease}
 .stage img.fade{opacity:0}
 .tour .steps button:focus-visible{outline:3px solid var(--violet);outline-offset:4px}
-.stage{position:sticky;top:calc(50vh - 200px)}
-@media (min-width:981px){
-  /* scrolling through the steps: each step gets room, the tv stays in the middle and follows the step you read */
-  .tour .steps li{min-height:34vh;display:flex;align-items:center;border-bottom:1px solid var(--line)}
-  .tour .steps li:last-child{min-height:44vh}
-  .tour .steps button{border-bottom:0;padding:22px 0}
-  .tour .steps button b{font-size:24px}
-  .tour .steps button[aria-pressed=false]{opacity:.45;transition:opacity .3s}
-  .tour .steps button[aria-pressed=true]{opacity:1}
-  .tour .steps .timer{display:none}
+.stage{position:sticky;top:30px}
 }
 .stage .panel{background:#05040f;border-radius:16px;padding:10px;box-shadow:0 30px 60px rgba(22,19,58,.25)}
 .stage img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:7px;background:#0d0b22}
@@ -260,7 +251,7 @@ h3{font-size:22px;font-weight:800;letter-spacing:-.01em}
         <h1><span data-t="h1a"></span><span data-t="h1b"></span></h1>
         <p class="lead" data-t="lead"></p>
         <div class="actions">
-          <a class="btn sun" href="https://github.com/scoutr2019/zono/releases/download/v2.3.8/Zono-Setup.zip" data-download>
+          <a class="btn sun" href="https://apps.microsoft.com/detail/9npw66vrnktp" target="_blank" rel="noopener">
             <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.5 10 4.5v7H3zm8-1.1L21 3v8.5H11zM3 12.5h7v7l-7-1zm8 0h10V21l-10-1.4z"/></svg>
             <span data-t="getWindows"></span></a>
           <a class="btn line" href="apps/">
@@ -298,7 +289,7 @@ h3{font-size:22px;font-weight:800;letter-spacing:-.01em}
           <div class="body">
             <h3>Windows</h3>
             <p data-t="winText"></p>
-            <div class="actions"><a class="btn violet" href="https://github.com/scoutr2019/zono/releases/download/v2.3.8/Zono-Setup.zip" data-download ><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span data-t="getWin"></span></a><a class="how" href="#vragen" data-open="0" data-t="howTo"></a></div>
+            <div class="actions"><a class="btn violet" href="https://apps.microsoft.com/detail/9npw66vrnktp" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span data-t="getStore"></span></a><a class="how" href="https://github.com/scoutr2019/zono/releases/download/v2.3.8/Zono-Setup.zip" data-download data-t="orZip"></a></div>
           </div>
         </article>
         <article class="device lg">
@@ -412,7 +403,7 @@ nl: {
   winText: "Voor Windows 10 en 11. Snel geïnstalleerd. Nieuwe versies komen vanzelf.",
   lgText: "Voor LG-tv's vanaf 2018. Je zet de app één keer op je tv, met de hulp van je pc.",
   androidText: "Voor tv's met Google TV of Android TV, zoals TCL, Sony en Philips. Ook voor Android-boxen en Fire TV. Typ <code>zono.be/apk</code> in de app Downloader.",
-  download: "Downloaden", getWin: "Download voor Windows", getLg: "Download voor LG", getAndroid: "Download voor Android TV", howTo: "Hoe installeren?", version: "Versie {0} · {1}",
+  download: "Downloaden", getWin: "Download voor Windows", getStore: "Uit de Microsoft Store", orZip: "Of download het installatiebestand", getLg: "Download voor LG", getAndroid: "Download voor Android TV", howTo: "Hoe installeren?", version: "Versie {0} · {1}",
   togetherTitle: "Stop op je pc. Kijk verder op je tv.",
   togetherLead: "Zet je film op pauze op je pc. Zet daarna je tv aan. De film staat klaar bij Verder kijken, op precies dezelfde plek. Dat werkt ook omgekeerd.",
   t1: "<b>Verder kijken</b> werkt op Windows, LG en Android TV. Heb je iets uitgekeken? Dan verdwijnt het overal uit de lijst.",
@@ -431,7 +422,7 @@ nl: {
     ["fast", "Snel", "Ook met heel veel zenders en films. Je zenders staan meteen klaar."]],
   newsTitle: "Nieuw in Zono", newsMore: "Alle versies op GitHub", latest: "Nieuwste", locale: "nl-BE", forWin: "Windows", forTv: "LG en Android TV", forAll: "Alle apps",
   faqTitle: "Vragen", faqHelp: "Nog een vraag? Mail naar <a href=\"mailto:support@zono.be\">support@zono.be</a>. Zeg welk toestel je hebt, welke versie van Zono, en wat er gebeurt.",
-  faq: [["Windows geeft een waarschuwing bij het installeren", "Dat is normaal bij nieuwe programma's. Pak eerst Zono-Setup.zip uit en start Zono-Setup.exe. Zie je een blauw venster? Klik op Meer info en daarna op Toch uitvoeren."],
+  faq: [["Windows geeft een waarschuwing bij het installeren", "Neem Zono uit de Microsoft Store: dan krijg je geen waarschuwing. Kies je het installatiebestand, dan is een waarschuwing normaal bij nieuwe programma's. Pak eerst Zono-Setup.zip uit en start Zono-Setup.exe. Zie je een blauw venster? Klik op Meer info en daarna op Toch uitvoeren."],
     ["Wat is Zono?", "Een app om je eigen IPTV-abonnement te kijken. Op je pc, je LG-tv en je Android TV."],
     ["Krijg ik zenders of films bij Zono?", "Nee. Zono is alleen de app. Je zenders en films komen van je eigen abonnement."],
     ["Op welke toestellen werkt Zono?", "Op pc's met Windows 10 of 11. Op LG-tv's vanaf 2018. Op tv's met Google TV of Android TV, zoals TCL, Sony en Philips. En op Android-boxen en Fire TV. Op Samsung nog niet."],
@@ -449,7 +440,7 @@ fr: {
   winText: "Pour Windows 10 et 11. Installation sans droits administrateur ; les nouvelles versions arrivent toutes seules.",
   lgText: "Pour les télés LG depuis 2018 (webOS). Installation unique avec votre PC et un compte LG gratuit.",
   androidText: "Pour Google TV et Android TV : TCL, Sony, Philips, box Android et Fire TV. Tapez <code>zono.be/apk</code> dans l'application Downloader.",
-  download: "Télécharger", getWin: "Télécharger pour Windows", getLg: "Télécharger pour LG", getAndroid: "Télécharger pour Android TV", howTo: "Comment l'installer", version: "Version {0} · {1}",
+  download: "Télécharger", getWin: "Télécharger pour Windows", getStore: "Dans le Microsoft Store", orZip: "Ou téléchargez le fichier d'installation", getLg: "Télécharger pour LG", getAndroid: "Télécharger pour Android TV", howTo: "Comment l'installer", version: "Version {0} · {1}",
   togetherTitle: "Commencez ici, continuez là-bas.",
   togetherLead: "Mettez le film en pause sur le PC et allumez la télé : il vous attend dans Reprendre, à la seconde près. Et inversement.",
   t1: "<b>La reprise suit</b> entre Windows, LG et Android TV. Ce que vous avez terminé disparaît partout.",
@@ -468,7 +459,7 @@ fr: {
     ["fast", "Rapide, même avec de grandes bibliothèques", "Des dizaines de milliers de chaînes et de films : vos chaînes sont prêtes tout de suite."]],
   newsTitle: "Quoi de neuf", newsMore: "Toutes les versions sur GitHub", latest: "Nouveau", locale: "fr-BE", forWin: "Windows", forTv: "LG et Android TV", forAll: "Toutes les applis",
   faqTitle: "Questions", faqHelp: "Autre chose ? Écrivez à <a href=\"mailto:support@zono.be\">support@zono.be</a> avec votre appareil, votre version de Zono et ce qui se passe.",
-  faq: [["Windows affiche un avertissement à l'installation", "Décompressez Zono-Setup.zip et lancez Zono-Setup.exe. Si Windows affiche une fenêtre bleue, cliquez sur Informations complémentaires puis sur Exécuter quand même. Cela arrive avec les nouveaux programmes que Windows ne connaît pas encore."],
+  faq: [["Windows affiche un avertissement à l'installation", "Installez Zono depuis le Microsoft Store pour éviter cet avertissement. Avec le fichier d'installation : décompressez Zono-Setup.zip et lancez Zono-Setup.exe. Si Windows affiche une fenêtre bleue, cliquez sur Informations complémentaires puis sur Exécuter quand même. Cela arrive avec les nouveaux programmes que Windows ne connaît pas encore."],
     ["Qu'est-ce que Zono ?", "Un lecteur pour votre propre abonnement IPTV ou playlist, sur Windows, les télés LG et Android TV."],
     ["Zono fournit-il des chaînes ou des films ?", "Non. Zono ne fournit ni flux, ni chaînes, ni films, ni abonnements. Vous ajoutez votre propre source ; ce que vous pouvez regarder dépend de votre fournisseur."],
     ["Sur quels appareils Zono fonctionne-t-il ?", "Windows 10 et 11, télés LG depuis 2018 (webOS), Google TV et Android TV (TCL, Sony, Philips…), box Android et Fire TV. Pas encore Samsung."],
@@ -486,7 +477,7 @@ en: {
   winText: "For Windows 10 and 11. Installs without administrator rights; new versions arrive by themselves.",
   lgText: "For LG TVs from 2018 (webOS). You install it once with your PC and a free LG account.",
   androidText: "For Google TV and Android TV: TCL, Sony, Philips, Android boxes and Fire TV. Type <code>zono.be/apk</code> in the Downloader app.",
-  download: "Download", getWin: "Download for Windows", getLg: "Download for LG", getAndroid: "Download for Android TV", howTo: "How to install", version: "Version {0} · {1}",
+  download: "Download", getWin: "Download for Windows", getStore: "From the Microsoft Store", orZip: "Or download the installer", getLg: "Download for LG", getAndroid: "Download for Android TV", howTo: "How to install", version: "Version {0} · {1}",
   togetherTitle: "Start here, carry on there.",
   togetherLead: "Pause the film on your PC and switch on the TV: it's waiting under Continue watching, at the same second. And the other way round.",
   t1: "<b>Continue watching follows you</b> between Windows, LG and Android TV. What you finished disappears everywhere.",
@@ -505,7 +496,7 @@ en: {
     ["fast", "Fast, even with big libraries", "Tens of thousands of channels and films: your channels are ready straight away."]],
   newsTitle: "What's new", newsMore: "Every version on GitHub", latest: "Latest", locale: "en-GB", forWin: "Windows", forTv: "LG and Android TV", forAll: "All apps",
   faqTitle: "Questions", faqHelp: "Anything else? Mail <a href=\"mailto:support@zono.be\">support@zono.be</a> with your device, your Zono version and what happens.",
-  faq: [["Windows shows a warning when installing", "Unzip Zono-Setup.zip and start Zono-Setup.exe. If Windows shows a blue window, click More info and then Run anyway. This happens with new programs Windows does not know yet."],
+  faq: [["Windows shows a warning when installing", "Get Zono from the Microsoft Store to avoid this warning. With the installer: unzip Zono-Setup.zip and start Zono-Setup.exe. If Windows shows a blue window, click More info and then Run anyway. This happens with new programs Windows does not know yet."],
     ["What is Zono?", "A player for your own IPTV subscription or playlist, on Windows, LG TVs and Android TV."],
     ["Does Zono provide channels or films?", "No. Zono provides no streams, channels, films or subscriptions. You add your own source; what you can watch is up to your provider."],
     ["Which devices does Zono work on?", "Windows 10 and 11, LG TVs from 2018 (webOS), Google TV and Android TV (such as TCL, Sony and Philips), Android boxes and Fire TV. Not Samsung yet."],
@@ -523,7 +514,7 @@ de: {
   winText: "Für Windows 10 und 11. Installation ohne Administratorrechte; neue Versionen kommen von selbst.",
   lgText: "Für LG-Fernseher ab 2018 (webOS). Einmalig mit deinem PC und einem kostenlosen LG-Konto installieren.",
   androidText: "Für Google TV und Android TV: TCL, Sony, Philips, Android-Boxen und Fire TV. Gib <code>zono.be/apk</code> in der App Downloader ein.",
-  download: "Herunterladen", getWin: "Für Windows laden", getLg: "Für LG laden", getAndroid: "Für Android TV laden", howTo: "So installierst du es", version: "Version {0} · {1}",
+  download: "Herunterladen", getWin: "Für Windows laden", getStore: "Im Microsoft Store holen", orZip: "Oder Installationsdatei laden", getLg: "Für LG laden", getAndroid: "Für Android TV laden", howTo: "So installierst du es", version: "Version {0} · {1}",
   togetherTitle: "Hier anfangen, dort weiterschauen.",
   togetherLead: "Pausiere den Film am PC und schalte den Fernseher ein: Er wartet unter Weiterschauen, auf die Sekunde genau. Auch umgekehrt.",
   t1: "<b>Weiterschauen geht mit</b> zwischen Windows, LG und Android TV. Was du zu Ende geschaut hast, verschwindet überall.",
@@ -542,7 +533,7 @@ de: {
     ["fast", "Schnell, auch mit großen Bibliotheken", "Zehntausende Sender und Filme: deine Sender sind sofort bereit."]],
   newsTitle: "Was ist neu", newsMore: "Alle Versionen auf GitHub", latest: "Neueste", locale: "de-DE", forWin: "Windows", forTv: "LG und Android TV", forAll: "Alle Apps",
   faqTitle: "Fragen", faqHelp: "Noch etwas? Schreib an <a href=\"mailto:support@zono.be\">support@zono.be</a> mit deinem Gerät, deiner Zono-Version und was passiert.",
-  faq: [["Windows warnt bei der Installation", "Entpacke Zono-Setup.zip und starte Zono-Setup.exe. Zeigt Windows ein blaues Fenster, klicke auf Weitere Informationen und dann auf Trotzdem ausführen. Das passiert bei neuen Programmen, die Windows noch nicht kennt."],
+  faq: [["Windows warnt bei der Installation", "Hol Zono aus dem Microsoft Store, dann erscheint keine Warnung. Mit der Installationsdatei: Entpacke Zono-Setup.zip und starte Zono-Setup.exe. Zeigt Windows ein blaues Fenster, klicke auf Weitere Informationen und dann auf Trotzdem ausführen. Das passiert bei neuen Programmen, die Windows noch nicht kennt."],
     ["Was ist Zono?", "Ein Player für dein eigenes IPTV-Abo oder deine Playlist, auf Windows, LG-Fernsehern und Android TV."],
     ["Liefert Zono Sender oder Filme?", "Nein. Zono liefert keine Streams, Sender, Filme oder Abos. Du fügst deine eigene Quelle hinzu; was du schauen kannst, regelt dein Anbieter."],
     ["Auf welchen Geräten läuft Zono?", "Windows 10 und 11, LG-Fernseher ab 2018 (webOS), Google TV und Android TV (etwa TCL, Sony und Philips), Android-Boxen und Fire TV. Samsung noch nicht."],
@@ -572,10 +563,7 @@ function render() {
     return '<li><button type="button" data-shot="' + i + '" aria-pressed="' + (i === shot) + '"><b>' + s[1] + "</b><span>" + s[2] + '</span></button><i class="timer"></i></li>';
   }).join("");
   document.querySelectorAll("[data-shot]").forEach(function (b) {
-    b.onclick = function () {
-      shot = +b.getAttribute("data-shot"); stopTour(); showShot();
-      if (wide()) { var li = b.parentElement, r = li.getBoundingClientRect(); scrollBy({ top: (r.top + r.bottom) / 2 - innerHeight / 2, behavior: "smooth" }); }
-    };
+    b.onclick = function () { shot = +b.getAttribute("data-shot"); stopTour(); showShot(); };
   });
   document.getElementById("more").innerHTML = t.more.map(function (m) { return "<div>" + icon(m[0]) + "<p><b>" + m[1] + "</b><span>" + m[2] + "</span></p></div>"; }).join("");
   document.getElementById("faq").innerHTML = t.faq.map(function (q) { return "<details><summary>" + q[0] + "</summary><p>" + q[1] + "</p></details>"; }).join("");
@@ -598,21 +586,7 @@ function showShot() {
 /* the tour plays by itself (5 s per screen) until you pick one */
 var tourTimer = null, tourStopped = false;
 function stopTour() { tourStopped = true; clearInterval(tourTimer); document.querySelector(".tour").classList.add("stopped"); }
-function wide() { return window.matchMedia && matchMedia("(min-width: 981px)").matches; }
-/* on a wide screen the step you are reading (the one in the middle of the screen) picks the picture */
-function followScroll() {
-  if (!wide()) return;
-  var best = null, bestGap = Infinity, middle = innerHeight / 2;
-  document.querySelectorAll("#steps li").forEach(function (li, i) {
-    var r = li.getBoundingClientRect(), gap = Math.abs((r.top + r.bottom) / 2 - middle);
-    if (r.bottom > 0 && r.top < innerHeight && gap < bestGap) { bestGap = gap; best = i; }
-  });
-  if (best !== null && best !== shot) { shot = best; showShot(); }
-}
-var scrollQueued = false;
-addEventListener("scroll", function () { if (!scrollQueued) { scrollQueued = true; requestAnimationFrame(function () { scrollQueued = false; followScroll(); }); } }, { passive: true });
 function startTour() {
-  if (wide()) return; // the scroll does it
   if (tourStopped || tourTimer || (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches)) return;
   tourTimer = setInterval(function () { shot = (shot + 1) % T[lang].tour.length; showShot(); }, 5000);
 }
