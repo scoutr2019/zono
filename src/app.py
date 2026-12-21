@@ -4047,9 +4047,10 @@ class Zono:
                 title.configure(fg=ACCENT_SOFT if flag else TEXT)
         action = self.card_action(item, playlist)
         for widget in (art, title):
-            widget.bind("<Enter>", lambda _: hover(True))
-            widget.bind("<Leave>", lambda _: hover(False))
-            widget.bind("<ButtonRelease-1>", lambda _: action())
+            # Tk can call these without a Python event when event fields are unavailable.
+            widget.bind("<Enter>", lambda _event=None: hover(True))
+            widget.bind("<Leave>", lambda _event=None: hover(False))
+            widget.bind("<ButtonRelease-1>", lambda _event=None: action())
         self.load_art(art, item, (w, h), ratio, rank)
         return tile
 
