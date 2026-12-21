@@ -1,0 +1,166 @@
+name: Windows and Store package preflight
+on:
+  push:
+    branches: [test/windows-store-package-23]
+permissions:
+  contents: read
+jobs:
+  linux-build-windows-assets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Build Windows assets using the release toolchain
+        run: |
+          set -eux
+          sudo apt-get update
+          sudo apt-get install -y nsis
+          python -m pip install -r requirements.txt pefile
+          mkdir stage
+          curl -fsSL --retry 2 https://github.com/scoutr2019/zono/releases/download/v2.7.1/Zono.exe -o stage/base.exe
+          echo 'c0a0106fd9b23f88eb173891a149adfe90434e53d72e899f4b114bdb54d0acfc  stage/base.exe' | sha256sum -c -
+          sed -i 's/^VERSION = "2\.7\.1"$/VERSION = "2.7.2"/' src/app.py
+          python tools/build_exe.py --base stage/base.exe --old-version 2.7.1 --version 2.7.2 --out stage/Zono.exe
+          python tools/build_installer.py stage/Zono.exe
+          (cd stage && zip -q -0 Zono-Setup.zip Zono-Setup.exe && sha256sum Zono.exe Zono-Setup.zip | tee SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zono-windows-v2.7.2-build
+          path: |
+            stage/Zono.exe
+            stage/Zono-Setup.zip
+            stage/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  windows-package:
+    needs: linux-build-windows-assets
+    runs-on: windows-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: zono-windows-v2.7.2-build
+          path: stage
+      - name: Install, update and launch the same packages
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/scoutr2019/zono/releases/download/v2.7.1/Zono-Setup.zip'
+          Invoke-WebRequest $url -OutFile stage/base.zip
+          if ((Get-FileHash stage/base.zip).Hash -ne '8ee747bf718fec22e36952c3212832f141a77e167cc05eae17b1dcf000e1a019') { throw 'Baseline installer digest mismatch' }
+          Expand-Archive stage/base.zip stage/base
+          Expand-Archive stage/Zono-Setup.zip stage/candidate
+          python -c "from pathlib import Path; p=Path('tools/prove_windows_release.py'); s=p.read_text(encoding='utf-8'); p.write_text(s.replace('2.7.1','2.7.2').replace('2.7.0','2.7.1'), encoding='utf-8')"
+          python tools/prove_windows_release.py stage/base/Zono-Setup.exe stage/candidate/Zono-Setup.exe stage/Zono.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($line in Get-Content stage/SHA256SUMS.txt) {
+            $hash, $file = $line -split '\s+', 2
+            if ((Get-FileHash "stage/$file").Hash -ne $hash) { throw "Candidate digest mismatch: $file" }
+          }
+          Get-FileHash stage/Zono.exe, stage/Zono-Setup.zip | Format-List
+
+  windows-fresh-install:
+    needs: linux-build-windows-assets
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: zono-windows-v2.7.2-build
+          path: stage
+      - name: Verify the packaged first launch offers optional source setup
+        shell: pwsh
+        run: |
+          Expand-Archive stage/Zono-Setup.zip stage/candidate
+          python -c "from pathlib import Path; p=Path('tools/prove_windows_release.py'); s=p.read_text(encoding='utf-8'); p.write_text(s.replace('2.7.1','2.7.2').replace('2.7.0','2.7.1'), encoding='utf-8')"
+          python tools/prove_windows_release.py --fresh stage/candidate/Zono-Setup.exe stage/Zono.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+  store-payload:
+    needs: linux-build-windows-assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: zono-windows-v2.7.2-build
+          path: stage
+      - name: Stage Store payload from the tested Windows executable
+        run: |
+          (cd stage && sha256sum -c SHA256SUMS.txt)
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
+          python -m pip install -r requirements.txt
+          python tools/stage_store_payload.py stage/Zono.exe payload
+          tar -czf store-stage.tar.gz -C payload .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zono-store-2.7.2-payload
+          path: store-stage.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 2
+
+  store-msix:
+    needs: store-payload
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: zono-store-2.7.2-payload
+      - name: Pack and unpack with Windows SDK validation enabled
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Path stage, check, out | Out-Null
+          tar -xf store-stage.tar.gz -C stage
+          if ($LASTEXITCODE) { throw 'Payload extraction failed' }
+          $kits = Join-Path (Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Windows Kits') '10/bin'
+          $sdk = Get-ChildItem -Path $kits -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'x64/MakeAppx.exe') } | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+          if (!$sdk) { throw 'Windows SDK MakeAppx.exe is missing' }
+          $packager = Join-Path $sdk.FullName 'x64/MakeAppx.exe'
+          & $packager pack /d stage /p out/Zono-2.7.2-Store-SDK.msix /o
+          if ($LASTEXITCODE) { throw 'MakeAppx pack failed' }
+          & $packager unpack /p out/Zono-2.7.2-Store-SDK.msix /d check /o
+          if ($LASTEXITCODE) { throw 'MakeAppx unpack validation failed' }
+          $root = (Resolve-Path stage).Path
+          $count = 0
+          foreach ($original in Get-ChildItem stage -Recurse -File) {
+            $relative = [IO.Path]::GetRelativePath($root, $original.FullName)
+            if ($relative -eq 'AppxManifest.xml') { continue }
+            $decoded = Join-Path check $relative
+            if (!(Test-Path -LiteralPath $decoded)) { throw "Missing $relative" }
+            if ((Get-FileHash -LiteralPath $decoded).Hash -ne (Get-FileHash -LiteralPath $original.FullName).Hash) { throw "Changed $relative" }
+            $count++
+          }
+          [xml] $manifest = Get-Content check/AppxManifest.xml -Raw
+          $identity = $manifest.Package.Identity
+          if ($identity.Name -ne 'Zono.Zono' -or $identity.Version -ne '2.7.2.0' -or $identity.Publisher -ne 'CN=3BBD4175-39C5-4975-8302-FB665AEB9179' -or $identity.ProcessorArchitecture -ne 'x64') { throw 'Unexpected Store identity' }
+          Write-Host "Checked $count unchanged payload files and Store identity"
+          $hash = (Get-FileHash out/Zono-2.7.2-Store-SDK.msix).Hash.ToLowerInvariant()
+          "$hash  Zono-2.7.2-Store-SDK.msix" | Set-Content out/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zono-store-v2.7.2-sdk
+          path: out/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
