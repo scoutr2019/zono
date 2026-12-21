@@ -1,6 +1,6 @@
 import importlib
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 importlib.import_module("tests")
 from app import Zono
@@ -93,3 +93,82 @@ class Reconnect(unittest.TestCase):
         self.zono.schedule_reconnect(self.session)
         self.zono.root.after_cancel.assert_called_once_with("first")
         self.assertEqual(len(self.callbacks), 1)
+
+
+class LiveOpeningTimeout(unittest.TestCase):
+    def setUp(self):
+        self.zono = Zono.__new__(Zono)
+        self.zono.preferences = {}
+        self.zono.engine = Mock()
+        self.zono.toast = Mock()
+        self.zono.recorders = {}
+        self.zono.remote = Mock(running=False)
+        self.zono.root = Mock()
+        self.zono.listeners = {}
+        self.zono.media_keys = Mock()
+        self.zono.sleep_episode = self.zono.sleep_deadline = None
+        self.zono.reconnect_job = None
+        self.session = {
+            "item": {"title": "Synthetic live channel"}, "live": True, "failed": False,
+            "ended": False, "retries": 0, "resume": 0, "saved": 1000, "next": None,
+            "url": "http://127.0.0.1:9/test", "options": [],
+        }
+        self.zono.session = self.session
+
+    def tick(self, state, now):
+        self.zono.engine.media_player_get_state.return_value = state
+        with patch("app.monotonic", return_value=now), patch("app.trace"):
+            self.zono._session_tick()
+
+    def test_opening_and_buffering_share_one_deadline(self):
+        self.tick(1, 1000)
+        self.tick(2, 1020)
+        self.tick(1, 1044)
+        self.assertFalse(self.session["failed"])
+        self.tick(2, 1045)
+        self.assertTrue(self.session["failed"])
+        self.assertTrue(self.session["reconnecting"])
+        self.assertEqual(self.session["retries"], 1)
+        self.tick(2, 1046)
+        self.assertEqual(self.session["retries"], 1)
+
+    def test_new_attempt_gets_a_fresh_deadline(self):
+        self.tick(1, 1000)
+        self.tick(2, 1045)
+        self.zono.retry_now(self.session)
+        self.zono.engine.open.assert_called_once_with(self.session["url"], [])
+        self.tick(2, 1047)
+        self.tick(1, 1091)
+        self.assertFalse(self.session["failed"])
+        self.tick(2, 1092)
+        self.assertTrue(self.session["failed"])
+
+    def test_recovered_picture_cancels_pending_restart(self):
+        self.tick(1, 1000)
+        self.tick(2, 1045)
+        scheduled = self.zono.reconnect_job
+        self.tick(3, 1046)
+        self.assertFalse(self.session["failed"])
+        self.assertFalse(self.session["reconnecting"])
+        self.assertIsNone(self.zono.reconnect_job)
+        self.zono.root.after_cancel.assert_called_once_with(scheduled)
+        self.tick(2, 1047)
+        self.tick(2, 1091)
+        self.assertFalse(self.session["failed"])
+
+    def test_non_live_and_local_timeshift_are_unaffected(self):
+        for live, buffer in [(False, None), (True, Mock(local=True, recorder_failed=lambda: False))]:
+            with self.subTest(live=live):
+                self.session.update(live=live, buffer=buffer)
+                self.tick(2, 1000)
+                self.tick(2, 1150)
+                self.assertFalse(self.session["failed"])
+
+    def test_timeouts_preserve_manual_retry_when_automatic_recovery_is_off(self):
+        self.zono.preferences["reconnect"] = False
+        self.tick(1, 1000)
+        self.tick(1, 1045)
+        self.assertTrue(self.session["failed"])
+        self.assertIsNone(self.zono.reconnect_job)
+        self.zono.retry_now(self.session)
+        self.zono.engine.open.assert_called_once_with(self.session["url"], [])
