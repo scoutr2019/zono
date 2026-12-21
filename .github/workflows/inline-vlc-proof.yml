@@ -1,7 +1,7 @@
 name: Real VLC inline Live TV proof
 on:
   push:
-    branches: [fix/inline-live-tv-play-pause, fix/live-reconnect-controls, feature/windows-quality-next]
+    branches: [fix/inline-live-tv-play-pause, fix/live-reconnect-controls, feature/windows-quality-next, test/windows-store-preflight-23]
   workflow_dispatch:
 
 permissions:
