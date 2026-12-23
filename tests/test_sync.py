@@ -7,6 +7,7 @@ import threading
 import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
 
 import tests as helpers
 import sync
@@ -108,19 +109,40 @@ class Merging(unittest.TestCase):
             secret = sync.link_secret("AAAA-BBBB-CCCC-DDDD")
             tv = {"v": 1, "profiles": {"main": {"progress": {"m1": {"t": 1, "pos": 100}}, "fav": {}, "last": None}}}
             sync.exchange(secret, tv)
-            # the pc saves with an old revision first (another device was quicker): it must merge, not overwrite
             sync_id, key = sync.derive(secret)
-            rev, data = Store.rows[sync_id]
-            Store.rows[sync_id] = (rev + 1, sync.lock(sync.merge(sync.open_package(data, key), {"v": 1, "profiles": {
-                "main": {"progress": {"m2": {"t": 2, "pos": 5}}, "fav": {}, "last": None}}}), key))
+            # Insert another device's changes after the PC has read the revision, before its first POST.
+            # The stale write must actually receive a conflict and retry without losing either device's progress.
+            original_post = sync._post
+            responses = []
+
+            def post_with_race(identifier, revision, payload, timeout):
+                if not responses:
+                    rev, data = Store.rows[sync_id]
+                    self.assertEqual(revision, rev)
+                    other = {"v": 1, "profiles": {"main": {"progress": {"m2": {"t": 2, "pos": 5}},
+                                                                          "fav": {}, "last": None}}}
+                    Store.rows[sync_id] = (rev + 1, sync.lock(sync.merge(sync.open_package(data, key), other), key))
+                status, result = original_post(identifier, revision, payload, timeout)
+                responses.append(status)
+                return status, result
+
             pc = {"v": 1, "profiles": {"main": {"progress": {"m3": {"t": 3, "pos": 7}}, "fav": {}, "last": None}}}
-            merged = sync.exchange(secret, pc)
+            with patch.object(sync, "_post", side_effect=post_with_race):
+                merged = sync.exchange(secret, pc)
+            self.assertEqual(responses, [409, 200])
             self.assertEqual(set(merged["profiles"]["main"]["progress"]), {"m1", "m2", "m3"})
-            stored = sync.open_package(Store.rows[sync_id][1], key)
+            locked = Store.rows[sync_id][1]
+            stored = sync.open_package(locked, key)
             self.assertEqual(set(stored["profiles"]["main"]["progress"]), {"m1", "m2", "m3"})
-            self.assertNotIn(b"m3", base64.b64decode(Store.rows[sync_id][1]))  # locked on the server
+            # A two-byte string can occur in random ciphertext by chance; test authentication instead.
+            wrong_key = bytes([key[0] ^ 1]) + key[1:]
+            self.assertIsNone(sync.open_package(locked, wrong_key))
+            changed = bytearray(base64.b64decode(locked))
+            changed[-1] ^= 1
+            self.assertIsNone(sync.open_package(base64.b64encode(changed), key))
         finally:
             server.shutdown()
+            server.server_close()
             sync.API = ORIGINAL_API
 
 
