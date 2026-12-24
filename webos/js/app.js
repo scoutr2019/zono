@@ -789,6 +789,10 @@
     if (!S.source) app.appendChild(loginScreen());
     else if (S.choosing) app.appendChild(profilesScreen());
     else app.appendChild(homeScreen());
+    if (touch) {
+      var activeMenu = app.querySelector(".menu .sel");
+      if (activeMenu) activeMenu.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
     if (P.mini && !app.querySelector(".mini-slot")) stopMini();
     if (!sheetOpen()) restoreFocus(keep);
   }
@@ -1820,7 +1824,7 @@
   // ---- report a problem, anonymous statistics
   function platform() {
     var ua = navigator.userAgent || "", chrome = /Chrome\/(\d+)/.exec(ua);
-    var kind = window.ZonoAndroid ? "Android TV" : /Web0S|webOS/i.test(ua) ? "LG webOS" : "TV browser";
+    var kind = touch ? "Android" : window.ZonoAndroid ? "Android TV" : /Web0S|webOS/i.test(ua) ? "LG webOS" : "TV browser";
     return (kind + (chrome ? " (Chrome " + chrome[1] + ")" : "")).slice(0, 40);
   }
   /** A technical overview for "Report a problem": no logins, nothing about what is watched. */
@@ -2652,8 +2656,9 @@
   function showTouchControls() {
     var live = isLive();
     controls.innerHTML = "";
-    function action(label, code, name) {
+    function action(label, code, name, glyph) {
       var button = h("button", { type: "button", text: label, "aria-label": name || label });
+      if (glyph) button.appendChild(icon(glyph));
       button.onclick = function (event) {
         event.stopPropagation();
         pressKey(code);
@@ -2662,9 +2667,9 @@
       };
       controls.appendChild(button);
     }
-    action("←", KEY.BACK, T("back"));
+    action("", KEY.BACK, T("back"), "left");
     action(live ? "−" : "−10 s", live ? KEY.CH_UP : KEY.LEFT);
-    action(live ? "☰" : "⏯", KEY.OK, live ? T("nav_live") : "Play / Pause");
+    action("", KEY.OK, live ? T("nav_live") : T("play") + " / Pause", live ? "list" : video.paused ? "play" : "pause");
     action(live ? "+" : "+10 s", live ? KEY.CH_DOWN : KEY.RIGHT);
     if (!live) action("⋯", KEY.DOWN, T("nav_settings"));
     controls.hidden = false;

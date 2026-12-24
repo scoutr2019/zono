@@ -511,7 +511,7 @@ html.android.native-full #app { visibility: hidden; }
 .touch .series .cover { width: 100%; height: auto; aspect-ratio: 2 / 3; }
 .touch .series .eps { padding: 36px 32px 0 0; }
 .touch .touch-controls { position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); display: flex;
-  padding: 14px; border-radius: 80px; background: rgba(11,11,15,.84); z-index: 4; }
+  padding: 14px; border-radius: 80px; background: rgba(11,11,15,.84); z-index: 6; }
 .touch-controls button { border: none; border-radius: 60px; background: var(--raised); color: white;
   font: 600 30px Roboto, sans-serif; min-width: 100px; height: 100px; margin: 0 7px; white-space: nowrap; }
 .touch-controls button:nth-child(3), .touch-controls button:active { background: var(--accent); }
@@ -533,3 +533,13 @@ html.android.native-full #app { visibility: hidden; }
 .touch.phone-layout .live .groups, .touch.phone-layout .tvg-channel { width: 242px; padding: 0 8px; }
 .touch.phone-layout .login { padding: 44px 26px; }
 .touch.phone-layout .login .form { padding: 30px; }
+
+.touch .livebar, .touch .bar, .touch .banner { pointer-events: none; }
+.touch .lb-keys, .touch .tvg-tools .keyhint { display: none; }
+.touch .touch-controls .ic { font-size: 44px; vertical-align: middle; }
+.touch .recovery { z-index: 7; }
+.touch .recovery:not([hidden]) ~ .touch-controls { top: 15%; }
+@media (max-height: 500px) {
+  .touch .livebar { bottom: 12px; padding: 14px 22px; }
+  .touch .lb-next, .touch .lb-bar, .touch .livebar .logo-box { display: none; }
+}

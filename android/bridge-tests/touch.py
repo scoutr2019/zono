@@ -65,6 +65,15 @@ def check(browser, width, height, tv=False):
         if section == "movies":
             page.eval_on_selector(".main .scroll-y", "e=>e.scrollTop=e.scrollHeight")
             page.wait_for_function("document.querySelectorAll('.grid .card').length > 50")
+            page.locator(".grid .card").first.tap()
+            page.locator("[data-key=d-play]").tap()
+            page.evaluate("ZonoVideoEvent('loadedmetadata', 30, 600, false, 0)")
+            buttons = page.locator(".touch-controls button")
+            buttons.nth(3).tap()
+            assert page.evaluate("ZonoNativeVideo.currentTime") == 40
+            buttons.nth(2).tap()
+            assert page.evaluate("ZonoNativeVideo.paused")
+            buttons.first.tap()
         assert not errors, errors
     page.close()
 
