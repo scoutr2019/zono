@@ -1,7 +1,11 @@
 package be.zono.tv
 
 import android.annotation.SuppressLint
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
+import androidx.activity.OnBackPressedCallback
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -69,6 +73,26 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
 
+        val isTv = resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION ||
+            packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        val touch = !isTv && packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+        if (!touch) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        } else {
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            root.setOnApplyWindowInsetsListener { view, insets ->
+                @Suppress("DEPRECATION")
+                view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
+                    insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+                insets
+            }
+            onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    web.evaluateJavascript("window.Zono && Zono.key(461)", null)
+                }
+            })
+        }
+
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(AGENT)
             .setAllowCrossProtocolRedirects(true)
@@ -124,11 +148,11 @@ class MainActivity : ComponentActivity() {
             // the app is laid out for a 1920 x 1080 screen (like on LG): show that whole page on any TV,
             // whatever the screen density or font size setting (otherwise everything is blown up)
             settings.useWideViewPort = true
-            settings.loadWithOverviewMode = true
+            settings.loadWithOverviewMode = !touch
             settings.textZoom = 100
             settings.setSupportZoom(false)
             settings.builtInZoomControls = false
-            setInitialScale((resources.displayMetrics.widthPixels * 100) / 1920)
+            if (!touch) setInitialScale((resources.displayMetrics.widthPixels * 100) / 1920)
             isFocusable = true
             isFocusableInTouchMode = true
             addJavascriptInterface(Bridge(), "ZonoAndroid")
@@ -144,7 +168,8 @@ class MainActivity : ComponentActivity() {
         root.addView(videoBox, FrameLayout.LayoutParams(0, 0))
         root.addView(web, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
-        web.loadUrl("https://$HOST/assets/web/index.html")
+        val layout = if (touch) "?touch" else ""
+        web.loadUrl("https://$HOST/assets/web/index.html$layout")
         web.requestFocus()
         main.post(ticker)
     }

@@ -41,6 +41,12 @@ android {
         }
     }
     buildTypes {
+        debug {
+            if (providers.gradleProperty("tabletPreview").isPresent) {
+                applicationIdSuffix = ".preview"
+                versionNameSuffix = "-tablet-preview"
+            }
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
