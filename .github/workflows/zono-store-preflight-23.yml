@@ -34,7 +34,7 @@ jobs:
             stage/Zono-Setup.zip
             stage/SHA256SUMS.txt
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
 
   windows-package:
     needs: linux-build-windows-assets
@@ -115,7 +115,7 @@ jobs:
           path: store-stage.tar.gz
           compression-level: 0
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 1
 
   store-msix:
     needs: store-payload
@@ -162,5 +162,5 @@ jobs:
           path: out/
           compression-level: 0
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
 
