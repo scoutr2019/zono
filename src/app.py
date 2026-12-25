@@ -57,7 +57,7 @@ import series_tracks
 import windows_media_keys
 from i18n import T
 
-VERSION = "2.7.1"
+VERSION = "2.7.2"
 TABS = {"home": T("Ontdekken"), "live": T("Live TV"), "guide": T("TV-gids"), "movie": T("Films"), "series": T("Series"),
         "favorites": T("Favorieten"), "watchlists": T("Kijklijsten"), "downloads": T("Downloads"), "settings": T("Instellingen")}
 SAFE_MODE = False
@@ -4047,9 +4047,10 @@ class Zono:
                 title.configure(fg=ACCENT_SOFT if flag else TEXT)
         action = self.card_action(item, playlist)
         for widget in (art, title):
-            widget.bind("<Enter>", lambda _: hover(True))
-            widget.bind("<Leave>", lambda _: hover(False))
-            widget.bind("<ButtonRelease-1>", lambda _: action())
+            # Tk can call these without a Python event when event fields are unavailable.
+            widget.bind("<Enter>", lambda _event=None: hover(True))
+            widget.bind("<Leave>", lambda _event=None: hover(False))
+            widget.bind("<ButtonRelease-1>", lambda _event=None: action())
         self.load_art(art, item, (w, h), ratio, rank)
         return tile
 
@@ -6810,6 +6811,7 @@ class Zono:
         self.arm_series_tracks(session, reopened=True)
         session.update(failed=False, ended=False, state=None, reconnecting=False, recovering=session["live"])
         session.pop("playing_since", None)
+        session.pop("live_opening_since", None)
 
     def cancel_sleep_timer(self):
         self.sleep_deadline = self.sleep_episode = None
@@ -7172,7 +7174,19 @@ class Zono:
                     buffer.start_recorder()
                 except (OSError, ValueError):
                     pass
+        opening_timed_out = False
+        # VLC can stay at Opening/Buffering without returning Ended or Error.
+        # Leave on-demand playback and the local pause buffer to their own logic.
+        if session["live"] and state in (1, 2) and not (buffer is not None and buffer.local):
+            now = monotonic()
+            opening_timed_out = now - session.setdefault("live_opening_since", now) >= 45
+        else:
+            session.pop("live_opening_since", None)
         if state == 3:
+            if session["live"] and session.get("failed"):
+                # If VLC recovers on its own, do not restart a working picture.
+                self.cancel_reconnect()
+                session.update(failed=False, reconnecting=False)
             session.pop("recovering", None)
             if playback := session.get("series_tracks"):
                 playback.apply(engine)
@@ -7185,8 +7199,9 @@ class Zono:
             session.setdefault("playing_since", monotonic())
             if monotonic() - session["playing_since"] > 30:
                 session["retries"] = 0
-        elif (state == 7 or (state == 6 and session["live"])) and not session["failed"]:
+        elif (state == 7 or (state == 6 and session["live"]) or opening_timed_out) and not session["failed"]:
             session["failed"] = True
+            session.pop("playing_since", None)
             trace(f"stream gestopt (status {state}, buffer {'aan' if session.get('buffer') is not None else 'uit'}): "
                   f"{session['item'].get('title', '')}")
             if session["retries"] == 2 and session["live"]:
@@ -7249,6 +7264,7 @@ class Zono:
             session["resume"] = moment / 1000
         self.arm_series_tracks(session, reopened=True)
         session.update(state=None, ended=False, failed=False)
+        session.pop("live_opening_since", None)
         self.apply_volume()
 
     def open_pip(self, automatic=False):

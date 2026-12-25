@@ -1,0 +1,143 @@
+name: Windows 2.7.2 release validation
+on:
+  push:
+    branches: [fix/live-opening-timeout, main]
+    paths:
+      - '.github/workflows/windows-release-2.7.2.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Linux packages (virtual screen, QR decoder)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb libzbar0 fonts-dejavu-core
+      - name: Python packages
+        run: pip install -r requirements-dev.txt
+      - name: Code check
+        run: python -m pyflakes src tests tools
+      - name: Tests (Windows)
+        if: runner.os == 'Windows'
+        run: python -m unittest discover -s tests -t . -v
+      - name: Tests (Linux, virtual screen)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" python -m unittest discover -s tests -t . -v
+
+  linux-build-windows-assets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Build Windows assets using the release toolchain
+        run: |
+          set -eux
+          sudo apt-get update
+          sudo apt-get install -y nsis
+          python -m pip install -r requirements.txt pefile
+          mkdir stage
+          curl -fsSL --retry 2 https://github.com/scoutr2019/zono/releases/download/v2.7.1/Zono.exe -o stage/base.exe
+          echo 'c0a0106fd9b23f88eb173891a149adfe90434e53d72e899f4b114bdb54d0acfc  stage/base.exe' | sha256sum -c -
+          python tools/build_exe.py --base stage/base.exe --old-version 2.7.1 --version 2.7.2 --out stage/Zono.exe
+          python tools/build_installer.py stage/Zono.exe
+          (cd stage && zip -q -0 Zono-Setup.zip Zono-Setup.exe && sha256sum Zono.exe Zono-Setup.zip | tee SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zono-windows-v2.7.2-build
+          path: |
+            stage/Zono.exe
+            stage/Zono-Setup.zip
+            stage/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 2
+
+  windows-package:
+    needs: linux-build-windows-assets
+    runs-on: windows-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: zono-windows-v2.7.2-build
+          path: stage
+      - name: Install, update and launch the same packages
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://github.com/scoutr2019/zono/releases/download/v2.7.1/Zono-Setup.zip'
+          Invoke-WebRequest $url -OutFile stage/base.zip
+          if ((Get-FileHash stage/base.zip).Hash -ne '8ee747bf718fec22e36952c3212832f141a77e167cc05eae17b1dcf000e1a019') { throw 'Baseline installer digest mismatch' }
+          Expand-Archive stage/base.zip stage/base
+          Expand-Archive stage/Zono-Setup.zip stage/candidate
+          python tools/prove_windows_release.py stage/base/Zono-Setup.exe stage/candidate/Zono-Setup.exe stage/Zono.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($line in Get-Content stage/SHA256SUMS.txt) {
+            $hash, $file = $line -split '\s+', 2
+            if ((Get-FileHash "stage/$file").Hash -ne $hash) { throw "Candidate digest mismatch: $file" }
+          }
+          Get-FileHash stage/Zono.exe, stage/Zono-Setup.zip | Format-List
+
+  windows-fresh-install:
+    needs: linux-build-windows-assets
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: zono-windows-v2.7.2-build
+          path: stage
+      - name: Verify the packaged first launch offers optional source setup
+        shell: pwsh
+        run: |
+          Expand-Archive stage/Zono-Setup.zip stage/candidate
+          python tools/prove_windows_release.py --fresh stage/candidate/Zono-Setup.exe stage/Zono.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+
+  publish:
+    if: github.repository == 'scoutr2019/zono' && github.ref == 'refs/heads/main'
+    needs: [test, windows-package, windows-fresh-install]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: zono-windows-v2.7.2-build
+          path: stage
+      - name: Publish only the validated installer and executable from this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          grep -Fx 'VERSION = "2.7.2"' src/app.py
+          (cd stage && sha256sum -c SHA256SUMS.txt)
+          if gh release view v2.7.2 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; no assets or release state changed."
+            exit 0
+          fi
+          gh release create v2.7.2 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "Zono 2.7.2 (Windows)" --notes-file release-notes/windows-2.7.2.md stage/Zono.exe stage/Zono-Setup.zip stage/SHA256SUMS.txt
+          gh release view v2.7.2 --repo "$GITHUB_REPOSITORY" --json assets,isDraft,tagName --jq 'select(.isDraft and .tagName == "v2.7.2" and (.assets | map(.name) | sort) == ["SHA256SUMS.txt","Zono-Setup.zip","Zono.exe"])' | grep -q .
+          gh release edit v2.7.2 --repo "$GITHUB_REPOSITORY" --draft=false --latest
