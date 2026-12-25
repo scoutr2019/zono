@@ -17,8 +17,9 @@ android {
         applicationId = "be.zono.tv"
         minSdk = 24
         targetSdk = 36
-        versionCode = 18
-        versionName = "2.8.0"
+        versionCode = 19
+        versionName = "2.8.1"
+        manifestPlaceholders["appLabel"] = "@string/app_name"
     }
     sourceSets["main"].assets.srcDir(webAssets)
     // Two editions of the same app: "play" for the Google Play Store (Play updates it; apps from Play may not update
@@ -42,7 +43,11 @@ android {
     }
     buildTypes {
         debug {
-            if (providers.gradleProperty("tabletPreview").isPresent) {
+            if (providers.gradleProperty("qualityPreview").isPresent) {
+                applicationIdSuffix = ".qualitypreview"
+                versionNameSuffix = "-quality-preview"
+                manifestPlaceholders["appLabel"] = "Zono Beeldtest"
+            } else if (providers.gradleProperty("tabletPreview").isPresent) {
                 applicationIdSuffix = ".preview"
                 versionNameSuffix = "-tablet-preview"
             }
