@@ -2,7 +2,8 @@
 // Written for the browser inside webOS 4 and newer (no async/await, no optional chaining).
 (function () {
   "use strict";
-  var VERSION = "2.5.0";
+  var touch = !!window.ZonoAndroid && location.search === "?touch";
+  var VERSION = window.ZonoAndroid ? "2.8.0" : "2.5.0";
   var KEY = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, OK: 13, BACK: 461, BACKSPACE: 8, ESC: 27, CH_UP: 33, CH_DOWN: 34,
     PLAY: 415, PAUSE: 19, PLAY_PAUSE: 10252, STOP: 413, FF: 417, RW: 412 };
   var API = window.ZONO_API || "https://zono.be/api";
@@ -788,6 +789,10 @@
     if (!S.source) app.appendChild(loginScreen());
     else if (S.choosing) app.appendChild(profilesScreen());
     else app.appendChild(homeScreen());
+    if (touch) {
+      var activeMenu = app.querySelector(".menu .sel");
+      if (activeMenu) activeMenu.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
     if (P.mini && !app.querySelector(".mini-slot")) stopMini();
     if (!sheetOpen()) restoreFocus(keep);
   }
@@ -898,7 +903,7 @@
       : h("div", null, [pill(T("connect"), true, connect, "connect")]));
     return h("div", { cls: "login" }, [
       h("div", { cls: "intro" }, [h("img", { src: "img/logo.png", alt: "Zono" }), h("h1", { text: T("login_title") }),
-        h("p", { text: T("login_intro") }), phonePanel()]),
+        h("p", { text: T("login_intro") }), touch ? null : phonePanel()]),
       h("div", { cls: "form" }, [h("div", { cls: "or", text: T("or_remote") })].concat(form))]);
   }
 
@@ -1309,7 +1314,7 @@
     var body = h("div", { cls: "tvg-body scroll-y" });
     if (!channels.length) body.appendChild(h("div", { cls: "empty", text: T("empty_group") }));
     /** OK on what is on now: first in the small picture, a second OK: full screen. */
-    function watch(channel) { if (mini.channel === channel) miniToFull(); else miniPlay(channel, slot); }
+    function watch(channel) { if (touch) return playChannel(channel, channels); if (mini.channel === channel) miniToFull(); else miniPlay(channel, slot); }
     lazyList(body, channels, function (channel) {
       var lane = h("div", { cls: "tvg-lane", style: "width:" + full + "px" });
       if (TVG.day === 0) lane.appendChild(h("div", { cls: "now-line", style: "left:" + nowX + "px" }));
@@ -1354,6 +1359,20 @@
     }, 25);
     var first = (mini.channel && channels.indexOf(mini.channel) >= 0) ? mini.channel : find(S.recent[0]) || channels[0];
     if (first) setTimeout(function () { if (slot.parentNode) miniPlay(first, slot); }, 400);
+    if (touch) {
+      var origin, initial;
+      body.addEventListener("touchstart", function (event) {
+        origin = event.touches[0].clientX;
+        initial = TVG.offset;
+      }, { passive: true });
+      body.addEventListener("touchmove", function (event) {
+        var track = body.querySelector(".tvg-track");
+        if (!track || event.touches.length !== 1) return;
+        var dx = (origin - event.touches[0].clientX) / Number(document.documentElement.style.zoom);
+        TVG.offset = Math.max(0, Math.min(full - track.clientWidth, initial + dx));
+        apply();
+      }, { passive: true });
+    }
     TVG.body = body;
     return h("div", { cls: "tvg" }, [
       h("div", { cls: "tvg-head" }, [h("div", { cls: "tvg-left" }, [h("h1", { text: T("nav_guide") }), info]), slot]),
@@ -1805,7 +1824,7 @@
   // ---- report a problem, anonymous statistics
   function platform() {
     var ua = navigator.userAgent || "", chrome = /Chrome\/(\d+)/.exec(ua);
-    var kind = window.ZonoAndroid ? "Android TV" : /Web0S|webOS/i.test(ua) ? "LG webOS" : "TV browser";
+    var kind = touch ? "Android" : window.ZonoAndroid ? "Android TV" : /Web0S|webOS/i.test(ua) ? "LG webOS" : "TV browser";
     return (kind + (chrome ? " (Chrome " + chrome[1] + ")" : "")).slice(0, 40);
   }
   /** A technical overview for "Report a problem": no logins, nothing about what is watched. */
@@ -2143,6 +2162,7 @@
   function miniPlay(channel, slot) {
     // only on the page that asked for it, and never over something playing full screen
     if (!channel || !slot || !document.body.contains(slot) || sheetOpen() || playerOpen()) return;
+    if (touch) return; // tap a channel to play full screen, no automatic preview
     var at = pagePos(slot);
     player.style.left = at.x + "px"; player.style.top = at.y + "px";
     player.style.width = slot.offsetWidth + "px"; player.style.height = slot.offsetHeight + "px";
@@ -2191,6 +2211,7 @@
     player.hidden = false;
     syncVideo();
     startItem(true);
+    if (touch) showTouchControls();
   }
 
   var subline = document.getElementById("subline");
@@ -2607,7 +2628,7 @@
     if (live) liveBar(item, P.programs); else showOverlay();
     return false;
   }
-  player.addEventListener("click", function (e) { if (sheetEl.contains(e.target)) return; if (isLive()) zapPanel(); else togglePause(); });
+  player.addEventListener("click", function (e) { if (sheetEl.contains(e.target)) return; if (touch) return showTouchControls(); if (isLive()) zapPanel(); else togglePause(); });
 
   document.addEventListener("visibilitychange", function () {
     if (document.hidden && playerOpen()) { remember(); video.pause(); }
@@ -2616,8 +2637,85 @@
 
   // ------------------------------------------------------------------ go
   function fit() {
+    if (touch) {
+      var root = document.documentElement;
+      var width = window.innerWidth, height = window.innerHeight;
+      var narrow = width < 900;
+      var design = width < 550 ? 760 : narrow ? 1080 : 1600;
+      root.classList.toggle("compact", narrow);
+      root.classList.toggle("phone-layout", design === 760);
+      root.style.zoom = String(width / design);
+      root.style.width = design + "px";
+      root.style.height = Math.floor(height * design / width) + "px";
+      return;
+    }
     var scale = window.innerWidth / 1920;
     document.documentElement.style.zoom = scale === 1 ? "" : String(scale);
+  }
+  var controls, controlsTimer;
+  function showTouchControls() {
+    var live = isLive();
+    controls.innerHTML = "";
+    function action(label, code, name, glyph) {
+      var button = h("button", { type: "button", text: label, "aria-label": name || label });
+      if (glyph) button.appendChild(icon(glyph));
+      button.onclick = function (event) {
+        event.stopPropagation();
+        pressKey(code);
+        if (playerOpen() && !sheetOpen()) showTouchControls();
+        else controls.hidden = true;
+      };
+      controls.appendChild(button);
+    }
+    action("", KEY.BACK, T("back"), "left");
+    action(live ? "−" : "−10 s", live ? KEY.CH_UP : KEY.LEFT);
+    action("", KEY.OK, live ? T("nav_live") : T("play") + " / Pause", live ? "list" : video.paused ? "play" : "pause");
+    action(live ? "+" : "+10 s", live ? KEY.CH_DOWN : KEY.RIGHT);
+    if (!live) action("⋯", KEY.DOWN, T("nav_settings"));
+    controls.hidden = false;
+    clearTimeout(controlsTimer);
+    controlsTimer = setTimeout(function () { controls.hidden = true; }, 4000);
+  }
+
+  if (touch) {
+    document.querySelector('meta[name="viewport"]').content = "width=device-width, initial-scale=1";
+    document.documentElement.classList.add("touch");
+    controls = h("div", { cls: "touch-controls" });
+    player.appendChild(controls);
+    document.addEventListener("scroll", function (event) {
+      var list = event.target;
+      if (!list.classList || !list.classList.contains("scroll-y")) return;
+      var more = list._more ? list : list.querySelector(".grid");
+      if (more && more._more && list.scrollTop + list.clientHeight >= list.scrollHeight - 400) more._more();
+    }, true);
+
+    // Keep swipe scrolling native. Only a stationary hold activates a favourite or group action.
+    var holdTimer, held, startX, startY;
+    document.addEventListener("touchstart", function (event) {
+      clearTimeout(holdTimer);
+      held = false;
+      var el = event.target.closest(".f");
+      if (!el || !el._long || event.touches.length !== 1) return;
+      startX = event.touches[0].clientX;
+      startY = event.touches[0].clientY;
+      holdTimer = setTimeout(function () {
+        if (!document.body.contains(el)) return;
+        held = true;
+        el._long();
+      }, 650);
+    }, { passive: true });
+    document.addEventListener("touchmove", function (event) {
+      var point = event.touches[0];
+      if (Math.abs(point.clientX - startX) + Math.abs(point.clientY - startY) > 10) clearTimeout(holdTimer);
+    }, { passive: true });
+    document.addEventListener("touchcancel", function () { clearTimeout(holdTimer); });
+    document.addEventListener("touchend", function (event) {
+      clearTimeout(holdTimer);
+      if (held && event.cancelable) event.preventDefault();
+    }, { passive: false });
+    document.addEventListener("contextmenu", function (event) {
+      if (event.target.tagName !== "INPUT") event.preventDefault();
+    });
   }
   window.addEventListener("resize", fit);
   fit();

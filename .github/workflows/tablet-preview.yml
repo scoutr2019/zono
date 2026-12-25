@@ -1,0 +1,51 @@
+name: Zono tablet preview
+on:
+  push:
+    branches: [feature/android-tablet]
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: node --test android/bridge-tests/native-video.test.js
+      - run: bash gradlew -PtabletPreview :app:testPlayDebugUnitTest :app:assemblePlayDebug
+        working-directory: android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Zono-tablet-preview
+          path: android/app/build/outputs/apk/play/debug/*.apk
+          if-no-files-found: error
+          retention-days: 3
+      - name: Build Play bundle for local upload signing
+        working-directory: android
+        run: |
+          bash gradlew :app:bundlePlayRelease
+          mkdir -p ../play
+          cp app/build/outputs/bundle/playRelease/*.aab ../play/Zono-2.8.0-18-unsigned.aab
+          unzip -tq ../play/*.aab
+          sha256sum ../play/*.aab
+          cp sign-play.cmd ../play/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Zono-2.8.0-18-Play
+          path: play/
+          retention-days: 7
+          if-no-files-found: error
+  touch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: pip install playwright==1.51.0
+      - run: python android/bridge-tests/touch.py
