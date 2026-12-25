@@ -17,12 +17,19 @@ jobs:
           distribution: temurin
           java-version: '17'
       - run: node --test android/bridge-tests/native-video.test.js
-      - run: bash gradlew -PtabletPreview :app:testPlayDebugUnitTest :app:assemblePlayDebug
+      - run: bash gradlew -PqualityPreview :app:testPlayDebugUnitTest :app:assemblePlayDebug
         working-directory: android
       - name: Name isolated preview
         run: |
           mkdir -p preview
           cp android/app/build/outputs/apk/play/debug/*.apk preview/Zono-2.8.1-19-preview.apk
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          aapt=$(find "$sdk/build-tools" -type f -name aapt | sort -V | tail -1)
+          test -x "$aapt"
+          "$aapt" dump badging preview/Zono-2.8.1-19-preview.apk > preview/identity.txt
+          grep -F "package: name='be.zono.tv.qualitypreview'" preview/identity.txt
+          grep -F "versionCode='19'" preview/identity.txt
+          grep -F "application-label:'Zono Beeldtest'" preview/identity.txt
           (cd preview && sha256sum *.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:

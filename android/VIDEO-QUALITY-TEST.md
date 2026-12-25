@@ -4,7 +4,7 @@ The previous implementation rendered full-screen and TV preview video through Te
 
 Full-screen playback now uses SurfaceView behind the transparent WebView; the old TextureView remains only for the TV preview where it needs to sit above opaque page content. The decoder/player, adaptive track selection, source URL, aspect-fit layout and existing playback state stay unchanged. No artificial color filters or forced HDR/bitrate settings.
 
-The debug preview uses an isolated package (be.zono.tv.preview); it does not overwrite the Play installation. Release builds are not signed or deployed by this workflow.
+The debug preview uses an isolated package (be.zono.tv.qualitypreview); it is labelled Zono Beeldtest and does not overwrite the Play installation or earlier tablet preview. Release builds are not signed or deployed by this workflow.
 
 Physical comparison before promotion:
 - Use the exact same authorized test stream, same device and display picture settings in original player and new preview.
