@@ -57,7 +57,7 @@ import series_tracks
 import windows_media_keys
 from i18n import T
 
-VERSION = "2.7.1"
+VERSION = "2.7.2"
 TABS = {"home": T("Ontdekken"), "live": T("Live TV"), "guide": T("TV-gids"), "movie": T("Films"), "series": T("Series"),
         "favorites": T("Favorieten"), "watchlists": T("Kijklijsten"), "downloads": T("Downloads"), "settings": T("Instellingen")}
 SAFE_MODE = False

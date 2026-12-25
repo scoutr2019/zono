@@ -1,5 +1,10 @@
 # Wijzigingen
 
+## 2.7.2 (Windows)
+- Live-tv start het bestaande herstelproces na 45 seconden onafgebroken openen of bufferen. Spontaan herstel annuleert de retry.
+- Betrouwbaardere klik- en hover-events bij posters.
+- De regressietest voor gelijktijdige synchronisatie controleert echte conflicten zonder verlies van kijkvoortgang.
+
 ## 2.7.1 (Windows)
 - Het zoekicoon sluit aan op de onderliggende achtergrond zonder donker vierkant.
 - Zoeken vanuit Films, Series of Live-tv toont alleen resultaten uit die categorie. Zoeken vanuit Ontdekken blijft algemeen.
