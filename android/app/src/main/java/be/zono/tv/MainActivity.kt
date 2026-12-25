@@ -9,8 +9,10 @@ import androidx.activity.OnBackPressedCallback
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.SurfaceView
 import android.view.TextureView
 import android.view.View
 import android.view.WindowManager
@@ -53,10 +55,12 @@ class MainActivity : ComponentActivity() {
     private lateinit var web: WebView
     private lateinit var player: ExoPlayer
     private lateinit var videoBox: AspectRatioFrameLayout
+    private lateinit var fullSurface: SurfaceView
+    private lateinit var previewTexture: TextureView
+    private val videoOutput = VideoOutputRouter()
     private val main = Handler(Looper.getMainLooper())
     private val playback = PlaybackEventGate()
     private var nextMediaId = 0L
-    private var mode = 0 // 0 hidden, 1 small picture (above the page), 2 full screen (behind the page)
     private val ticker = object : Runnable {
         override fun run() {
             if (playback.isActive && player.isPlaying) send("timeupdate")
@@ -102,15 +106,26 @@ class MainActivity : ComponentActivity() {
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http))
             .build()
 
-        // the picture: a TextureView, so it can sit above the page (small picture) or behind it (full screen)
+        // Full-screen video uses a native, independently composed surface. Unlike TextureView, this can
+        // preserve HDR output and the physical display resolution on TVs with a lower-resolution UI.
+        // Keep TextureView only for the existing TV mini-preview, which is layered over an opaque WebView.
         videoBox = AspectRatioFrameLayout(this).apply { resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT; visibility = View.GONE }
-        val texture = TextureView(this)
-        videoBox.addView(texture, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
-        player.setVideoTextureView(texture)
+        fullSurface = SurfaceView(this).apply { visibility = View.GONE }
+        previewTexture = TextureView(this).apply { visibility = View.GONE }
+        videoBox.addView(fullSurface, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        videoBox.addView(previewTexture, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         player.addListener(object : Player.Listener {
             override fun onVideoSizeChanged(size: VideoSize) {
                 if (playback.accepts(player.currentMediaItem?.mediaId) && size.height > 0) {
                     videoBox.setAspectRatio(size.width * size.pixelWidthHeightRatio / size.height)
+                    if (BuildConfig.DEBUG) {
+                        val format = player.videoFormat
+                        val color = format?.colorInfo
+                        // Only technical metadata; never log source URLs, channel names or credentials.
+                        Log.d("ZonoVideoQuality", "output=${videoOutput.current} size=${size.width}x${size.height} " +
+                            "mime=${format?.sampleMimeType} colorSpace=${color?.colorSpace} " +
+                            "range=${color?.colorRange} transfer=${color?.colorTransfer}")
+                    }
                 }
             }
             override fun onPlaybackStateChanged(state: Int) {
@@ -226,6 +241,29 @@ class MainActivity : ComponentActivity() {
         player.prepare()
     }
 
+    /** Switch output without creating a new player, reloading the stream or seeking. Runs on the main thread. */
+    private fun selectVideoOutput(target: VideoOutputMode) {
+        videoOutput.select(target) { output ->
+            when (output) {
+                VideoOutputMode.FULL -> {
+                    fullSurface.visibility = View.VISIBLE
+                    player.setVideoSurfaceView(fullSurface)
+                    previewTexture.visibility = View.GONE
+                }
+                VideoOutputMode.PREVIEW -> {
+                    previewTexture.visibility = View.VISIBLE
+                    player.setVideoTextureView(previewTexture)
+                    fullSurface.visibility = View.GONE
+                }
+                VideoOutputMode.HIDDEN -> {
+                    player.clearVideoSurface()
+                    fullSurface.visibility = View.GONE
+                    previewTexture.visibility = View.GONE
+                }
+            }
+        }
+    }
+
     /** What the page calls. Runs on a background thread: everything goes to the main thread. */
     inner class Bridge {
         // Keep load(url) available for older cached HTML; generation zero is legacy.
@@ -249,24 +287,29 @@ class MainActivity : ComponentActivity() {
             }
         /** Where the picture goes: 0 hidden, 1 small picture at x, y, w, h (page pixels of 1920 wide), 2 full screen. */
         @JavascriptInterface fun rect(newMode: Int, x: Double, y: Double, w: Double, h: Double) = main.post {
-            mode = newMode
+            val target = VideoOutputMode.fromBridge(newMode)
             val scale = web.width / 1920.0
             val params = videoBox.layoutParams as FrameLayout.LayoutParams
-            when (newMode) {
-                0 -> videoBox.visibility = View.GONE
-                1 -> {
+            when (target) {
+                VideoOutputMode.HIDDEN -> {
+                    selectVideoOutput(target)
+                    videoBox.visibility = View.GONE
+                }
+                VideoOutputMode.PREVIEW -> {
                     params.width = (w * scale).toInt(); params.height = (h * scale).toInt()
                     params.leftMargin = (x * scale).toInt(); params.topMargin = (y * scale).toInt()
                     params.gravity = Gravity.TOP or Gravity.START
                     videoBox.layoutParams = params
                     videoBox.visibility = View.VISIBLE
                     videoBox.bringToFront() // above the page
+                    selectVideoOutput(target)
                 }
-                else -> {
+                VideoOutputMode.FULL -> {
                     params.width = -1; params.height = -1; params.leftMargin = 0; params.topMargin = 0
                     videoBox.layoutParams = params
                     videoBox.visibility = View.VISIBLE
                     web.bringToFront() // the page (live bar, channel list) on top of the picture
+                    selectVideoOutput(target)
                     web.requestFocus()
                 }
             }

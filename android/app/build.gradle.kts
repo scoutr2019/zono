@@ -17,8 +17,8 @@ android {
         applicationId = "be.zono.tv"
         minSdk = 24
         targetSdk = 36
-        versionCode = 18
-        versionName = "2.8.0"
+        versionCode = 19
+        versionName = "2.8.1"
     }
     sourceSets["main"].assets.srcDir(webAssets)
     // Two editions of the same app: "play" for the Google Play Store (Play updates it; apps from Play may not update

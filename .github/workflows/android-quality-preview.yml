@@ -1,0 +1,32 @@
+name: Android native video quality preview
+on:
+  push:
+    branches: [fix/android-native-video-output]
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: node --test android/bridge-tests/native-video.test.js
+      - run: bash gradlew -PtabletPreview :app:testPlayDebugUnitTest :app:assemblePlayDebug
+        working-directory: android
+      - name: Name isolated preview
+        run: |
+          mkdir -p preview
+          cp android/app/build/outputs/apk/play/debug/*.apk preview/Zono-2.8.1-19-preview.apk
+          (cd preview && sha256sum *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Zono-2.8.1-19-quality-preview
+          path: preview/
+          if-no-files-found: error
+          retention-days: 7
