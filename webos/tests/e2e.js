@@ -348,6 +348,27 @@ function check(ok, what) { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok
   const tvHits = await page.textContent(".search-tv");
   check(tvHits.includes("Avondjournaal") && tvHits.includes("VRT 1 4K 1") && !tvHits.includes("elders"), "search finds programmes in the TV guide");
 
+  // Scoped search from each category; the global navigation remains unfiltered.
+  for (const [pageKey, scope, label] of [["movies", "movie", "Films"], ["series", "series", "Series"], ["live", "live", "Live"]]) {
+    await focusKey("menu-" + pageKey); await key("Enter"); await sleep(200);
+    await focusKey("category-search"); await key("Enter");
+    await page.fill('[data-key="search"]', "1");
+    await page.waitForFunction(() => document.querySelectorAll(".shelf h2").length === 1);
+    const heading = await page.textContent(".shelf h2");
+    check(heading.includes(label) && !await page.locator(".search-tv").count(), "scoped search: " + scope + " only");
+    check(await page.locator('[data-key="search-scope-' + scope + '"]').evaluate(el => el.classList.contains("sel")), "scope selected: " + scope);
+    await page.fill('[data-key="search"]', "no-matches-test-xyz");
+    await page.waitForFunction(() => document.querySelector(".main .empty") && !document.querySelector(".shelf"));
+    check(!await page.locator(".search-tv").count(), "scoped empty results do not query guide");
+    await page.locator('[data-key="search"]').evaluate(el => el.blur());
+    await key("Escape"); await sleep(200);
+    check(await page.locator('[data-key="menu-' + pageKey + '"]').evaluate(el => el.classList.contains("sel")), "Back restores category " + scope);
+  }
+  await focusKey("menu-search"); await key("Enter");
+  await page.fill('[data-key="search"]', "1");
+  await page.waitForFunction(() => document.querySelectorAll(".shelf h2").length === 3);
+  check(await page.locator('[data-key="search-scope-"]').evaluate(el => el.classList.contains("sel")), "global search resets category restriction");
+
   // ---- report a problem, statistics
   await focusKey("menu-settings"); await key("Enter"); await sleep(100);
   await focusKey("report"); await key("Enter"); await sleep(100);
