@@ -3,6 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=1920">
+  <script>
+    // Set the touch viewport before any stylesheet or app layout is parsed. Changing it
+    // later can leave Android WebView measuring the old television-width viewport.
+    if (location.search === "?touch" && window.ZonoAndroid) {
+      document.querySelector('meta[name="viewport"]').content = "width=device-width, initial-scale=1";
+      document.documentElement.classList.add("touch");
+    }
+  </script>
   <title>Zono</title>
   <link rel="stylesheet" href="style.css">
 </head>

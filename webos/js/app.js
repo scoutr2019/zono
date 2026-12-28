@@ -3,7 +3,7 @@
 (function () {
   "use strict";
   var touch = !!window.ZonoAndroid && location.search === "?touch";
-  var VERSION = window.ZonoAndroid ? "2.8.0" : "2.5.0";
+  var VERSION = window.ZonoAndroid ? "2.8.2" : "2.5.0";
   var KEY = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, OK: 13, BACK: 461, BACKSPACE: 8, ESC: 27, CH_UP: 33, CH_DOWN: 34,
     PLAY: 415, PAUSE: 19, PLAY_PAUSE: 10252, STOP: 413, FF: 417, RW: 412 };
   var API = window.ZONO_API || "https://zono.be/api";
@@ -1368,7 +1368,7 @@
       body.addEventListener("touchmove", function (event) {
         var track = body.querySelector(".tvg-track");
         if (!track || event.touches.length !== 1) return;
-        var dx = (origin - event.touches[0].clientX) / Number(document.documentElement.style.zoom);
+        var dx = (origin - event.touches[0].clientX) / touchScale;
         TVG.offset = Math.max(0, Math.min(full - track.clientWidth, initial + dx));
         apply();
       }, { passive: true });
@@ -1832,7 +1832,7 @@
     var mem = performance.memory, sh = S.shelves, lines = [
       "Zono for LG TV " + VERSION + " · " + platform(),
       "browser: " + navigator.userAgent,
-      "screen: " + window.innerWidth + "x" + window.innerHeight + " · zoom " + (document.documentElement.style.zoom || "1"),
+      "screen: " + window.innerWidth + "x" + window.innerHeight + " · zoom " + (touch ? touchScale : (document.documentElement.style.zoom || "1")),
       "running: " + Math.round((Date.now() - STARTED) / 60000) + " min · page: " + where(),
       mem ? "memory: " + Math.round(mem.usedJSHeapSize / 1048576) + " MB used of " + Math.round(mem.jsHeapSizeLimit / 1048576) + " MB" : "memory: (unknown)",
       "provider: " + (S.source ? S.source.type : "none") + " · library: " + S.items.length + " items, " + sh.live.length + " channels, " + sh.movies.length + " films, " + sh.series.length + " series, " + sh.liveGroups.length + " channel groups",
@@ -2636,17 +2636,28 @@
   });
 
   // ------------------------------------------------------------------ go
+  // Keep the viewport itself unscaled. A fixed-size root combined with a late viewport
+  // switch can make WebView report its oversized content width instead of its window.
+  var touchScale = 1;
   function fit() {
     if (touch) {
-      var root = document.documentElement;
-      var width = window.innerWidth, height = window.innerHeight;
-      var narrow = width < 900;
+      var root = document.documentElement, body = document.body;
+      var viewport = window.visualViewport;
+      var width = root.clientWidth, height = root.clientHeight;
+      if (viewport && Math.abs(viewport.scale - 1) < 0.01) {
+        width = Math.min(width, viewport.width);
+        height = Math.min(height, viewport.height);
+      }
+      if (!(width > 0 && height > 0)) return;
+      var narrow = width < 720;
       var design = width < 550 ? 760 : narrow ? 1080 : 1600;
       root.classList.toggle("compact", narrow);
       root.classList.toggle("phone-layout", design === 760);
-      root.style.zoom = String(width / design);
-      root.style.width = design + "px";
-      root.style.height = Math.floor(height * design / width) + "px";
+      touchScale = width / design;
+      body.style.width = design + "px";
+      body.style.height = Math.floor(height / touchScale) + "px";
+      // Transform the content, not the root; overlays are anchored to this canvas.
+      body.style.transform = "scale(" + touchScale + ")";
       return;
     }
     var scale = window.innerWidth / 1920;
@@ -2718,7 +2729,10 @@
     });
   }
   window.addEventListener("resize", fit);
+  if (touch && window.visualViewport) window.visualViewport.addEventListener("resize", fit);
   fit();
+  // Re-measure once layout has settled, including window insets and desktop-mode taskbars.
+  if (touch) requestAnimationFrame(fit);
   pickLanguage();
   start();
   setInterval(checkReminders, 15000);
