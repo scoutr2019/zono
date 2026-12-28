@@ -479,7 +479,9 @@ html.android.native-full #app { visibility: hidden; }
 .continue-first { padding-bottom: 4px; }
 
 /* Android touch layout. Keep the TV palette, artwork, cards and type hierarchy. */
-.touch body { width: 100%; height: 100%; user-select: none; -webkit-user-select: none; }
+.touch { width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none; }
+.touch body { position: absolute; top: 0; left: 0; width: 100%; height: 100%; overflow: hidden;
+  transform-origin: top left; user-select: none; -webkit-user-select: none; }
 .touch input { user-select: text; -webkit-user-select: text; }
 .touch .scroll-y, .touch .menu, .touch .detail, .touch .who, .touch .login { overflow-y: auto; }
 .touch .scroll-x, .touch .tvg-tools { overflow-x: auto; }
@@ -491,7 +493,10 @@ html.android.native-full #app { visibility: hidden; }
 .touch .menu .row-item:focus:not(.sel) { background: var(--raised); color: white; }
 .touch .page { padding: 40px; }
 .touch .login { padding: 48px 80px; align-items: flex-start; background: radial-gradient(ellipse at 10% 12%, #202040, var(--bg) 62%); }
-.touch .login .intro, .touch .login .form { margin-block: auto; }
+.touch .login .intro, .touch .login .form { min-width: 0; margin-block: auto; }
+.touch .login .form > div:nth-child(2) { display: flex; flex-wrap: wrap; gap: 12px; }
+.touch .login .form > div:nth-child(2) .pill { margin-right: 0; max-width: 100%; white-space: normal; }
+.touch .login .intro > img { max-width: 100%; }
 .touch .login .form { max-width: 860px; padding: 42px; border: 1px solid var(--line); }
 .touch .login .intro > img { width: 320px; }
 .touch .or, .touch .hint, .touch .info-hint, .touch .live .info-col, .touch .mini-slot,
