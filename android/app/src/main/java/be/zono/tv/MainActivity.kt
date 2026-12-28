@@ -77,9 +77,12 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
 
-        val isTv = resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION ||
-            packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
-        val touch = !isTv && packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+        // Some tablets expose Leanback as well as a touchscreen. Only a genuine TV UI mode
+        // or a non-touch Leanback device should get the fixed 1920px television layout.
+        val tvMode = resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION
+        val hasTouch = packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+        val isTv = tvMode || (packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) && !hasTouch)
+        val touch = !isTv
         if (!touch) {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         } else {
