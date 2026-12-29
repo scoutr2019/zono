@@ -348,6 +348,27 @@ function check(ok, what) { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok
   const tvHits = await page.textContent(".search-tv");
   check(tvHits.includes("Avondjournaal") && tvHits.includes("VRT 1 4K 1") && !tvHits.includes("elders"), "search finds programmes in the TV guide");
 
+  // Scoped search from each category; the global navigation remains unfiltered.
+  for (const [pageKey, scope, label] of [["movies", "movie", "Films"], ["series", "series", "Series"], ["live", "live", "Live"]]) {
+    await focusKey("menu-" + pageKey); await key("Enter"); await sleep(200);
+    await focusKey("category-search"); await key("Enter");
+    await page.fill('[data-key="search"]', "1");
+    await page.waitForFunction(() => document.querySelectorAll(".shelf h2").length === 1);
+    const heading = await page.textContent(".shelf h2");
+    check(heading.includes(label) && !await page.locator(".search-tv").count(), "scoped search: " + scope + " only");
+    check(await page.locator('[data-key="search-scope-' + scope + '"]').evaluate(el => el.classList.contains("sel")), "scope selected: " + scope);
+    await page.fill('[data-key="search"]', "no-matches-test-xyz");
+    await page.waitForFunction(() => document.querySelector(".main .empty") && !document.querySelector(".shelf"));
+    check(!await page.locator(".search-tv").count(), "scoped empty results do not query guide");
+    await page.locator('[data-key="search"]').evaluate(el => el.blur());
+    await key("Escape"); await sleep(200);
+    check(await page.locator('[data-key="menu-' + pageKey + '"]').evaluate(el => el.classList.contains("sel")), "Back restores category " + scope);
+  }
+  await focusKey("menu-search"); await key("Enter");
+  await page.fill('[data-key="search"]', "1");
+  await page.waitForFunction(() => document.querySelectorAll(".shelf h2").length === 3);
+  check(await page.locator('[data-key="search-scope-"]').evaluate(el => el.classList.contains("sel")), "global search resets category restriction");
+
   // ---- report a problem, statistics
   await focusKey("menu-settings"); await key("Enter"); await sleep(100);
   await focusKey("report"); await key("Enter"); await sleep(100);
@@ -371,6 +392,45 @@ function check(ok, what) { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok
   check(!!(await page.$(".cont")), "after a restart: 'continue with' the last channel");
   await shot("10-restart");
   check(errors.length === 0, "no script errors " + errors.join(" "));
+  // The combined Android regression must also work through actual touch controls,
+  // not just TV remote keys or the pre-login tablet viewport check.
+  for (const [width, height] of [[360, 780], [962, 600]]) {
+    const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: "nl-BE" });
+    try {
+      const siteOrigin = "http://127.0.0.1:" + site.address().port;
+      await context.route("**/*", route => [siteOrigin, base].some(o => route.request().url().startsWith(o + "/")) ? route.continue() : route.abort());
+      await context.addInitScript((b) => {
+        window.ZONO_API = b + "/api"; window.ZONO_SUBS_API = b + "/subs"; window.ZONO_PAIR_API = b + "/nopair";
+        window.ZonoAndroid = { rect() {}, stop() {}, load() {}, play() {}, pause() {}, seek() {}, canUpdate() { return false; } };
+      }, base);
+      const mobile = await context.newPage();
+      const mobileErrors = [];
+      mobile.on("pageerror", e => mobileErrors.push(String(e)));
+      await mobile.goto(siteOrigin + "/index.html?touch");
+      await mobile.locator('[data-key="in-server"]').fill(server);
+      await mobile.locator('[data-key="in-user"]').fill("demo");
+      await mobile.locator('[data-key="in-password"]').fill("geheim");
+      await mobile.locator('[data-key="connect"]').tap();
+      await mobile.locator('[data-key="menu-movies"]').waitFor();
+      for (const [pageKey, scope, label] of [["movies", "movie", "Films"], ["series", "series", "Series"], ["live", "live", "Live"]]) {
+        await mobile.locator('[data-key="menu-' + pageKey + '"]').tap();
+        await mobile.locator('[data-key="category-search"]').tap();
+        const field = mobile.locator('[data-key="search"]');
+        await field.fill("1");
+        await mobile.waitForFunction(() => document.querySelectorAll(".shelf h2").length === 1);
+        check((await mobile.locator(".shelf h2").textContent()).includes(label) && !await mobile.locator(".search-tv").count(), "touch scoped search " + width + ": " + scope);
+        const bounds = await field.boundingBox();
+        check(bounds && bounds.x >= -1 && bounds.x + bounds.width <= width + 1, "touch search field fits " + width + ": " + scope);
+      }
+      await mobile.setViewportSize({width: height, height: width});
+      await mobile.waitForFunction(w => Math.abs(document.body.getBoundingClientRect().width - w) < 2, height);
+      check(await mobile.locator('[data-key="search"]').inputValue() === "1", "touch scoped query survives rotation " + width);
+      await mobile.locator('[data-key="search-scope-"]').tap();
+      await mobile.waitForFunction(() => document.querySelectorAll(".shelf h2").length === 3);
+      check(await mobile.locator('[data-key="search-scope-"]').evaluate(el => el.classList.contains("sel")), "touch global scope restored " + width);
+      check(mobileErrors.length === 0, "touch no script errors " + width + ": " + mobileErrors.join(" "));
+    } finally { await context.close(); }
+  }
   await browser.close(); api.close(); site.close();
   console.log(failures ? failures + " failed" : "all passed");
   process.exit(failures ? 1 : 0);
