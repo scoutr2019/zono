@@ -69,7 +69,7 @@ function provider(req, res) {
     else if (!action) out = { user_info: { auth: 1, status: "Active" } };
     else if (action.endsWith("_categories")) out = groups.map((n, i) => ({ category_id: String(i), category_name: n }));
     else if (action === "get_live_streams") out = Array.from({ length: 40 }, (_, i) => ({ num: i + 1, name: ["VRT 1", "VTM", "NPO 1", "Play Sports 1", "Canvas"][i % 5] + (i % 7 === 0 ? " 4K" : " HD") + " " + (i + 1), stream_id: i + 1, category_id: String(i % 4), tv_archive: i % 3 === 0 ? 1 : 0, tv_archive_duration: 7 }));
-    else if (action === "get_vod_streams") out = Array.from({ length: 120 }, (_, i) => ({ name: ["De Zaak Alzheimer", "Loft", "Dune Part Two", "Oppenheimer", "Ad Astra"][i % 5] + " " + i, stream_id: 1000 + i, container_extension: "webm", rating: 5 + (i % 5), added: 1700000000 + i, category_id: i === 0 ? "4" : String(i % 3) }));
+    else if (action === "get_vod_streams") out = Array.from({ length: 120 }, (_, i) => ({ name: ["De Zaak Alzheimer", "Loft", "Dune Part Two", "Oppenheimer", "Ad Astra"][i % 5] + " " + i, stream_id: 1000 + i, container_extension: "webm", rating: 5 + (i % 5), added: 1700000000 + i, category_id: i === 0 ? "4" : String(i % 3) })).concat(Array.from({ length: 350 }, (_, i) => ({ name: "Een zoekproef " + i.toString(36).replace(/[0-9]/g, "x"), stream_id: 2000 + i, container_extension: "webm", rating: 9, category_id: "2" })), [{ name: "Zoekproef", stream_id: 2350, container_extension: "webm", rating: 1, category_id: "2" }]);
     else if (action === "get_series") out = Array.from({ length: 12 }, (_, i) => ({ name: ["Thuis", "De Mol", "Undercover", "Familie"][i % 4] + " " + i, series_id: 5000 + i, rating: 8.1, last_modified: 1700000000 + i, category_id: "1", plot: "Een Vlaamse reeks." }));
     else if (action === "get_series_info") out = { info: { plot: "Een Vlaamse reeks." }, episodes: { 1: [1, 2].map((n) => ({ id: "9" + n, episode_num: n, title: "S01E0" + n + " - Deel " + n, container_extension: "webm" })) } };
     else if (action === "get_vod_info") out = { info: { plot: "Een film over " + q.get("vod_id") + ".", genre: "Drama, Thriller", releasedate: "2026-03-01", duration: "01:44:00", director: "Jan", cast: "An, Bert", rating: "8.4" } };
@@ -331,7 +331,7 @@ function check(ok, what) { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok
   await key("9"); await key("9"); await key("9"); await key("9"); await sleep(400);
   check(await page.isVisible("#sheet"), "a wrong PIN keeps the profile closed");
   await key("1"); await key("2"); await key("3"); await key("4"); await sleep(400);
-  check((await page.evaluate(() => Zono.state.shelves.movies.length)) === 119, "kids profile: the adult film is gone");
+  check((await page.evaluate(() => Zono.state.shelves.movies.length)) === 470, "kids profile: the adult film is gone");
   check((await page.evaluate(() => Zono.state.progress.length)) === 0, "every profile has its own 'continue watching'");
   check((await page.textContent(".menu .me")).includes("Kids"), "the menu shows the profile");
 
@@ -368,6 +368,14 @@ function check(ok, what) { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok
   await page.fill('[data-key="search"]', "1");
   await page.waitForFunction(() => document.querySelectorAll(".shelf h2").length === 3);
   check(await page.locator('[data-key="search-scope-"]').evaluate(el => el.classList.contains("sel")), "global search resets category restriction");
+
+  // An exact title after more than 300 matching rows must still be the first result.
+  await focusKey("menu-movies"); await key("Enter");
+  await focusKey("category-search"); await key("Enter");
+  await page.fill('[data-key="search"]', "zoekproef");
+  await page.waitForFunction(() => document.querySelectorAll(".shelf .card").length === 30);
+  check(await page.locator(".shelf .card .title").first().textContent() === "Zoekproef", "exact film after 350 earlier hits ranks first");
+  check(!await page.locator(".search-tv").count(), "large scoped film search does not query guide");
 
   // ---- report a problem, statistics
   await focusKey("menu-settings"); await key("Enter"); await sleep(100);

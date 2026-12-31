@@ -254,6 +254,19 @@
     return w.every(function (x) { return t.indexOf(x) >= 0; });
   }
 
+  /** Rank every matching title while keeping only the requested number of cards, in provider order for ties. */
+  function searchScore(item, q) {
+    var t = String(item.title || "").toLowerCase();
+    return (t === q ? 3 : t.indexOf(q) === 0 ? 2 : (" " + t).indexOf(" " + q) >= 0 ? 1 : 0) * 100 + (Number(item.rating) || 0);
+  }
+  function keepSearchHit(best, item, q, limit) {
+    var score = searchScore(item, q), at = best.length;
+    if (at === limit && score <= best[at - 1].score) return;
+    while (at > 0 && best[at - 1].score < score) at--;
+    best.splice(at, 0, { item: item, score: score });
+    if (best.length > limit) best.pop();
+  }
+
   function initials(title) {
     var parts = String(title || "").replace(/^[A-Z]{2,3}\s*[-|:]\s*/, "").split(/[\s\-|:.,;!?'"()\[\]\/]+/).filter(Boolean);
     return parts.slice(0, 2).map(function (p) { return p[0].toUpperCase(); }).join("") || "Z";
@@ -310,6 +323,6 @@
 
   var api = { isUhd: isUhd, itemUhd: itemUhd, uhdFirst: uhdFirst, groupsOf: groupsOf, base: base, quote: quote,
     streamUrl: streamUrl, apiUrl: apiUrl, categories: categories, streams: streams, episodes: episodes,
-    cleanEpisode: cleanEpisode, urlOf: urlOf, shortId: shortId, cleanTitle: cleanTitle, cleanName: cleanName, isSeparator: isSeparator, tidy: tidy, parseM3u: parseM3u, m3uGuideUrl: m3uGuideUrl, xmltvUrl: xmltvUrl, words: words, matches: matches, initials: initials, shelves: shelves };
+    cleanEpisode: cleanEpisode, urlOf: urlOf, shortId: shortId, cleanTitle: cleanTitle, cleanName: cleanName, isSeparator: isSeparator, tidy: tidy, parseM3u: parseM3u, m3uGuideUrl: m3uGuideUrl, xmltvUrl: xmltvUrl, words: words, matches: matches, keepSearchHit: keepSearchHit, initials: initials, shelves: shelves };
   if (typeof module !== "undefined") module.exports = api; else root.Catalog = api;
 })(this);

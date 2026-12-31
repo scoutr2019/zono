@@ -1525,10 +1525,10 @@
     }));
     // Films, series and channels each get their own row: one list of the first 60 hits used to fill up with
     // channels (they come first in the library), so films and series were never found.
-    var KEEP = 300, SHOW = 30;
+    var SHOW = 30;
     function fill() {
       // the whole library is searched in pieces of 8,000, so typing stays smooth with a huge library
-      var mine = ++round, w = Catalog.words(query), all = searchScope === "movie" ? S.shelves.movies
+      var mine = ++round, w = Catalog.words(query), q = query.trim().toLowerCase(), all = searchScope === "movie" ? S.shelves.movies
         : searchScope === "series" ? S.shelves.series : searchScope === "live" ? S.shelves.live : S.shelves.all, at = 0;
       var found = { movie: [], series: [], live: [] }, counts = { movie: 0, series: 0, live: 0 };
       if (!w.length) return show(found, counts);
@@ -1539,27 +1539,16 @@
           var item = all[at], bucket = found[item.kind];
           if (!bucket || !Catalog.matches(item, w)) continue;
           counts[item.kind]++;
-          if (bucket.length < KEEP) bucket.push(item);
+          Catalog.keepSearchHit(bucket, item, q, SHOW);
         }
         if (at < all.length) setTimeout(piece, 0); else show(found, counts);
       })();
-    }
-    /** Best first: titles that start with what you typed, then whole words, then the best rated. */
-    function ranked(items) {
-      var q = query.trim().toLowerCase();
-      function score(item) {
-        var t = String(item.title || "").toLowerCase();
-        return (t.indexOf(q) === 0 ? 2 : (" " + t).indexOf(" " + q) >= 0 ? 1 : 0) * 100 + (item.rating || 0);
-      }
-      return items.map(function (item, n) { return { item: item, score: score(item), n: n }; })
-        .sort(function (a, b) { return b.score - a.score || a.n - b.n; })
-        .slice(0, SHOW).map(function (x) { return x.item; });
     }
     function show(found, counts) {
       results.innerHTML = "";
       var any = counts.movie + counts.series + counts.live;
       [["movie", "nav_movies"], ["series", "nav_series"], ["live", "nav_live"]].forEach(function (pair) {
-        var kind = pair[0], best = ranked(found[kind]);
+        var kind = pair[0], best = found[kind].map(function (hit) { return hit.item; });
         if (!best.length) return;
         var cards = best.map(function (item) {
           if (kind === "live") return wide(item, function () { playChannel(item, best); });

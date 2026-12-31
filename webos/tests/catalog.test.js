@@ -121,3 +121,17 @@ test("chosen countries first", () => {
   assert.deepEqual(sh.newMovies.map((i) => i.title), ["B", "A"], "own countries first, then the rest");
   assert.deepEqual(C.shelves(items, false, []).live.map((i) => i.title), ["TF1", "VRT 1", "NPO 1", "Canvas"], "no choice: provider order");
 });
+
+// The previous first-300 cutoff excluded the exact or best result from large libraries.
+test("search retains the best 30 across a large catalogue", () => {
+  const best = [], query = "zoekproef";
+  const items = Array.from({length: 60000}, (_, i) => ({id: i, title: "Een zoekproef " + i, rating: 9}));
+  items.push({id: "prefix", title: "Zoekproef vervolg", rating: 10}, {id: "exact", title: "Zoekproef", rating: 0});
+  for (const item of items) {
+    assert(C.matches(item, C.words(query)));
+    C.keepSearchHit(best, item, query, 30);
+    assert(best.length <= 30);
+  }
+  assert.deepEqual(best.slice(0, 3).map(hit => hit.item.id), ["exact", "prefix", 0]);
+  assert.deepEqual(best.slice(2).map(hit => hit.item.id), Array.from({length: 28}, (_, i) => i));
+});
