@@ -331,7 +331,13 @@ function check(ok, what) { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok
   await key("9"); await key("9"); await key("9"); await key("9"); await sleep(400);
   check(await page.isVisible("#sheet"), "a wrong PIN keeps the profile closed");
   await key("1"); await key("2"); await key("3"); await key("4"); await sleep(400);
-  check((await page.evaluate(() => Zono.state.shelves.movies.length)) === 470, "kids profile: the adult film is gone");
+  const kidsMovies = await page.evaluate(() => ({
+    count: Zono.state.shelves.movies.length,
+    adult: Zono.state.shelves.movies.some((item) => item.sid === "1000" || /XXX Adults/.test(item.group)),
+    accentFixture: Zono.state.shelves.movies.some((item) => item.sid === "2351")
+  }));
+  // 120 original movies + 350 search fixtures + 2 exact title fixtures, minus the adult film.
+  check(kidsMovies.count === 471 && !kidsMovies.adult && kidsMovies.accentFixture, "kids profile: the adult film is gone, all allowed fixtures remain");
   check((await page.evaluate(() => Zono.state.progress.length)) === 0, "every profile has its own 'continue watching'");
   check((await page.textContent(".menu .me")).includes("Kids"), "the menu shows the profile");
 
