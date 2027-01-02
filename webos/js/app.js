@@ -1528,7 +1528,7 @@
     var SHOW = 30;
     function fill() {
       // the whole library is searched in pieces of 8,000, so typing stays smooth with a huge library
-      var mine = ++round, w = Catalog.words(query), q = query.trim().toLowerCase(), all = searchScope === "movie" ? S.shelves.movies
+      var mine = ++round, w = Catalog.words(query), q = w.join(" "), all = searchScope === "movie" ? S.shelves.movies
         : searchScope === "series" ? S.shelves.series : searchScope === "live" ? S.shelves.live : S.shelves.all, at = 0;
       var found = { movie: [], series: [], live: [] }, counts = { movie: 0, series: 0, live: 0 };
       if (!w.length) return show(found, counts);

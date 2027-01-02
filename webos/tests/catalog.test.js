@@ -135,3 +135,26 @@ test("search retains the best 30 across a large catalogue", () => {
   assert.deepEqual(best.slice(0, 3).map(hit => hit.item.id), ["exact", "prefix", 0]);
   assert.deepEqual(best.slice(2).map(hit => hit.item.id), Array.from({length: 28}, (_, i) => i));
 });
+
+test("catalogue search ignores Latin accents and repeated spaces", () => {
+  const title = { title: "L'Été à Bruges", raw: "FR: L'Été à Bruges" };
+  assert.ok(C.matches(title, C.words("ete bruges")));
+  assert.ok(C.matches({ title: "Eén" }, C.words("een")));
+  assert.ok(C.matches({ title: "Cafe\u0301" }, C.words("CAFÉ")));
+  assert.ok(C.matches({ title: "München" }, C.words("munchen")));
+  assert.ok(!C.matches(title, C.words("ete paris")));
+  const best = [];
+  C.keepSearchHit(best, { title: "L'Été à Bruges extra", rating: 10 }, C.words("l'ete   a bruges").join(" "), 30);
+  C.keepSearchHit(best, title, C.words("l'ete   a bruges").join(" "), 30);
+  assert.equal(best[0].item, title);
+});
+
+test("accent folding on older TV engines without String.normalize", () => {
+  const vm = require("node:vm");
+  const ctx = vm.createContext({ module: { exports: {} } });
+  vm.runInContext("String.prototype.normalize = undefined;", ctx);
+  vm.runInContext(require("node:fs").readFileSync(require.resolve("../js/catalog.js"), "utf8"), ctx);
+  const old = ctx.module.exports;
+  assert.ok(old.matches({ title: "München à vélo" }, old.words("munchen velo")));
+  assert.ok(old.matches({ title: "Eén" }, old.words("een")));
+});
