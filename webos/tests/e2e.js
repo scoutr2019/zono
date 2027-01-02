@@ -69,7 +69,7 @@ function provider(req, res) {
     else if (!action) out = { user_info: { auth: 1, status: "Active" } };
     else if (action.endsWith("_categories")) out = groups.map((n, i) => ({ category_id: String(i), category_name: n }));
     else if (action === "get_live_streams") out = Array.from({ length: 40 }, (_, i) => ({ num: i + 1, name: ["VRT 1", "VTM", "NPO 1", "Play Sports 1", "Canvas"][i % 5] + (i % 7 === 0 ? " 4K" : " HD") + " " + (i + 1), stream_id: i + 1, category_id: String(i % 4), tv_archive: i % 3 === 0 ? 1 : 0, tv_archive_duration: 7 }));
-    else if (action === "get_vod_streams") out = Array.from({ length: 120 }, (_, i) => ({ name: ["De Zaak Alzheimer", "Loft", "Dune Part Two", "Oppenheimer", "Ad Astra"][i % 5] + " " + i, stream_id: 1000 + i, container_extension: "webm", rating: 5 + (i % 5), added: 1700000000 + i, category_id: i === 0 ? "4" : String(i % 3) }));
+    else if (action === "get_vod_streams") out = Array.from({ length: 120 }, (_, i) => ({ name: ["De Zaak Alzheimer", "Loft", "Dune Part Two", "Oppenheimer", "Ad Astra"][i % 5] + " " + i, stream_id: 1000 + i, container_extension: "webm", rating: 5 + (i % 5), added: 1700000000 + i, category_id: i === 0 ? "4" : String(i % 3) })).concat(Array.from({ length: 350 }, (_, i) => ({ name: "Een zoekproef " + i.toString(36).replace(/[0-9]/g, "x"), stream_id: 2000 + i, container_extension: "webm", rating: 9, category_id: "2" })), [{ name: "Zoekproef", stream_id: 2350, container_extension: "webm", rating: 1, category_id: "2" }, { name: "Été à Bruges", stream_id: 2351, container_extension: "webm", rating: 1, category_id: "2" }]);
     else if (action === "get_series") out = Array.from({ length: 12 }, (_, i) => ({ name: ["Thuis", "De Mol", "Undercover", "Familie"][i % 4] + " " + i, series_id: 5000 + i, rating: 8.1, last_modified: 1700000000 + i, category_id: "1", plot: "Een Vlaamse reeks." }));
     else if (action === "get_series_info") out = { info: { plot: "Een Vlaamse reeks." }, episodes: { 1: [1, 2].map((n) => ({ id: "9" + n, episode_num: n, title: "S01E0" + n + " - Deel " + n, container_extension: "webm" })) } };
     else if (action === "get_vod_info") out = { info: { plot: "Een film over " + q.get("vod_id") + ".", genre: "Drama, Thriller", releasedate: "2026-03-01", duration: "01:44:00", director: "Jan", cast: "An, Bert", rating: "8.4" } };
@@ -331,7 +331,13 @@ function check(ok, what) { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok
   await key("9"); await key("9"); await key("9"); await key("9"); await sleep(400);
   check(await page.isVisible("#sheet"), "a wrong PIN keeps the profile closed");
   await key("1"); await key("2"); await key("3"); await key("4"); await sleep(400);
-  check((await page.evaluate(() => Zono.state.shelves.movies.length)) === 119, "kids profile: the adult film is gone");
+  const kidsMovies = await page.evaluate(() => ({
+    count: Zono.state.shelves.movies.length,
+    adult: Zono.state.shelves.movies.some((item) => item.sid === "1000" || /XXX Adults/.test(item.group)),
+    accentFixture: Zono.state.shelves.movies.some((item) => item.sid === "2351")
+  }));
+  // 120 original movies + 350 search fixtures + 2 exact title fixtures, minus the adult film.
+  check(kidsMovies.count === 471 && !kidsMovies.adult && kidsMovies.accentFixture, "kids profile: the adult film is gone, all allowed fixtures remain");
   check((await page.evaluate(() => Zono.state.progress.length)) === 0, "every profile has its own 'continue watching'");
   check((await page.textContent(".menu .me")).includes("Kids"), "the menu shows the profile");
 
@@ -347,6 +353,39 @@ function check(ok, what) { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok
   await page.fill('[data-key="search"]', "avondjournaal"); await sleep(2000);
   const tvHits = await page.textContent(".search-tv");
   check(tvHits.includes("Avondjournaal") && tvHits.includes("VRT 1 4K 1") && !tvHits.includes("elders"), "search finds programmes in the TV guide");
+
+  // Scoped search from each category; the global navigation remains unfiltered.
+  for (const [pageKey, scope, label] of [["movies", "movie", "Films"], ["series", "series", "Series"], ["live", "live", "Live"]]) {
+    await focusKey("menu-" + pageKey); await key("Enter"); await sleep(200);
+    await focusKey("category-search"); await key("Enter");
+    await page.fill('[data-key="search"]', "1");
+    await page.waitForFunction(() => document.querySelectorAll(".shelf h2").length === 1);
+    const heading = await page.textContent(".shelf h2");
+    check(heading.includes(label) && !await page.locator(".search-tv").count(), "scoped search: " + scope + " only");
+    check(await page.locator('[data-key="search-scope-' + scope + '"]').evaluate(el => el.classList.contains("sel")), "scope selected: " + scope);
+    await page.fill('[data-key="search"]', "no-matches-test-xyz");
+    await page.waitForFunction(() => document.querySelector(".main .empty") && !document.querySelector(".shelf"));
+    check(!await page.locator(".search-tv").count(), "scoped empty results do not query guide");
+    await page.locator('[data-key="search"]').evaluate(el => el.blur());
+    await key("Escape"); await sleep(200);
+    check(await page.locator('[data-key="menu-' + pageKey + '"]').evaluate(el => el.classList.contains("sel")), "Back restores category " + scope);
+  }
+  await focusKey("menu-search"); await key("Enter");
+  await page.fill('[data-key="search"]', "1");
+  await page.waitForFunction(() => document.querySelectorAll(".shelf h2").length === 3);
+  check(await page.locator('[data-key="search-scope-"]').evaluate(el => el.classList.contains("sel")), "global search resets category restriction");
+
+  // An exact title after more than 300 matching rows must still be the first result.
+  await focusKey("menu-movies"); await key("Enter");
+  await focusKey("category-search"); await key("Enter");
+  await page.fill('[data-key="search"]', "zoekproef");
+  await page.waitForFunction(() => document.querySelectorAll(".shelf .card").length === 30);
+  check(await page.locator(".shelf .card .title").first().textContent() === "Zoekproef", "exact film after 350 earlier hits ranks first");
+  check(!await page.locator(".search-tv").count(), "large scoped film search does not query guide");
+  await page.fill('[data-key="search"]', "ete   a bruges");
+  await page.waitForFunction(() => document.querySelector(".shelf .card .title")?.textContent === "Été à Bruges");
+  check(await page.locator(".shelf .card").count() === 1, "accent-free catalogue search finds original title");
+
 
   // ---- report a problem, statistics
   await focusKey("menu-settings"); await key("Enter"); await sleep(100);
@@ -371,6 +410,45 @@ function check(ok, what) { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok
   check(!!(await page.$(".cont")), "after a restart: 'continue with' the last channel");
   await shot("10-restart");
   check(errors.length === 0, "no script errors " + errors.join(" "));
+  // The combined Android regression must also work through actual touch controls,
+  // not just TV remote keys or the pre-login tablet viewport check.
+  for (const [width, height] of [[360, 780], [962, 600]]) {
+    const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: "nl-BE" });
+    try {
+      const siteOrigin = "http://127.0.0.1:" + site.address().port;
+      await context.route("**/*", route => [siteOrigin, base].some(o => route.request().url().startsWith(o + "/")) ? route.continue() : route.abort());
+      await context.addInitScript((b) => {
+        window.ZONO_API = b + "/api"; window.ZONO_SUBS_API = b + "/subs"; window.ZONO_PAIR_API = b + "/nopair";
+        window.ZonoAndroid = { rect() {}, stop() {}, load() {}, play() {}, pause() {}, seek() {}, canUpdate() { return false; } };
+      }, base);
+      const mobile = await context.newPage();
+      const mobileErrors = [];
+      mobile.on("pageerror", e => mobileErrors.push(String(e)));
+      await mobile.goto(siteOrigin + "/index.html?touch");
+      await mobile.locator('[data-key="in-server"]').fill(server);
+      await mobile.locator('[data-key="in-user"]').fill("demo");
+      await mobile.locator('[data-key="in-password"]').fill("geheim");
+      await mobile.locator('[data-key="connect"]').tap();
+      await mobile.locator('[data-key="menu-movies"]').waitFor();
+      for (const [pageKey, scope, label] of [["movies", "movie", "Films"], ["series", "series", "Series"], ["live", "live", "Live"]]) {
+        await mobile.locator('[data-key="menu-' + pageKey + '"]').tap();
+        await mobile.locator('[data-key="category-search"]').tap();
+        const field = mobile.locator('[data-key="search"]');
+        await field.fill("1");
+        await mobile.waitForFunction(() => document.querySelectorAll(".shelf h2").length === 1);
+        check((await mobile.locator(".shelf h2").textContent()).includes(label) && !await mobile.locator(".search-tv").count(), "touch scoped search " + width + ": " + scope);
+        const bounds = await field.boundingBox();
+        check(bounds && bounds.x >= -1 && bounds.x + bounds.width <= width + 1, "touch search field fits " + width + ": " + scope);
+      }
+      await mobile.setViewportSize({width: height, height: width});
+      await mobile.waitForFunction(w => Math.abs(document.body.getBoundingClientRect().width - w) < 2, height);
+      check(await mobile.locator('[data-key="search"]').inputValue() === "1", "touch scoped query survives rotation " + width);
+      await mobile.locator('[data-key="search-scope-"]').tap();
+      await mobile.waitForFunction(() => document.querySelectorAll(".shelf h2").length === 3);
+      check(await mobile.locator('[data-key="search-scope-"]').evaluate(el => el.classList.contains("sel")), "touch global scope restored " + width);
+      check(mobileErrors.length === 0, "touch no script errors " + width + ": " + mobileErrors.join(" "));
+    } finally { await context.close(); }
+  }
   await browser.close(); api.close(); site.close();
   console.log(failures ? failures + " failed" : "all passed");
   process.exit(failures ? 1 : 0);

@@ -3,7 +3,7 @@
 (function () {
   "use strict";
   var touch = !!window.ZonoAndroid && location.search === "?touch";
-  var VERSION = window.ZonoAndroid ? "2.8.0" : "2.5.0";
+  var VERSION = "2.8.3";
   var KEY = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, OK: 13, BACK: 461, BACKSPACE: 8, ESC: 27, CH_UP: 33, CH_DOWN: 34,
     PLAY: 415, PAUSE: 19, PLAY_PAUSE: 10252, STOP: 413, FF: 417, RW: 412 };
   var API = window.ZONO_API || "https://zono.be/api";
@@ -929,7 +929,7 @@
     }
     buildShelves();
     S.choosing = false; S.page = "discover"; S.series = S.detail = S.guideFor = null;
-    returnPoint = pendingSearchPoint = null; query = "";
+    returnPoint = pendingSearchPoint = null; query = ""; searchScope = searchFrom = "";
     render();
     focusFirst(".main");
     syncSoon(800);
@@ -946,7 +946,7 @@
   function homeScreen() {
     var me = currentProfile();
     var menu = h("div", { cls: "menu" }, [h("img", { cls: "logo", src: "img/logo.png", alt: "Zono" })].concat(PAGES.map(function (p) {
-      return rowItem(T(p[1]), function () { log("page " + p[0]); S.page = p[0]; S.series = S.detail = S.guideFor = null; render(); focusFirst(".main"); if (p[0] === "guide") setTimeout(function () { focusFirst(".tvg-box.now"); }, 600); },
+      return rowItem(T(p[1]), function () { log("page " + p[0]); S.page = p[0]; searchScope = searchFrom = ""; S.series = S.detail = S.guideFor = null; render(); if (p[0] === "search") focus(app.querySelector('[data-key="search"]')); else focusFirst(".main"); if (p[0] === "guide") setTimeout(function () { focusFirst(".tvg-box.now"); }, 600); },
         { sel: S.page === p[0] && !S.series && !S.detail && !S.guideFor, key: "menu-" + p[0] });
     })));
     if (profiles().length > 1) {
@@ -1222,7 +1222,7 @@
     var start = (mini.channel && channels.indexOf(mini.channel) >= 0) ? mini.channel : last && channels.indexOf(last) >= 0 ? last : channels[0];
     if (start) setTimeout(function () { if (slot.parentNode) pick(start, true); }, 30);
     return h("div", { cls: "live" }, [
-      h("div", { cls: "groups" }, [h("h2", { text: T("groups"), style: "padding-left:24px" }), groupList]),
+      h("div", { cls: "groups" }, [h("h2", { text: T("groups"), style: "padding-left:24px" }), scopedSearchButton("live", "live"), groupList]),
       h("div", { cls: "channels" }, [h("h2", { style: "padding-left:24px" }, [liveGroup === FAV ? T("favorites") : groupName(liveGroup),
         h("span", { cls: "hint", text: T("hold_ok_favorite") })]), channelList]),
       h("div", { cls: "info-col" }, [slot, card])]);
@@ -1368,7 +1368,7 @@
       body.addEventListener("touchmove", function (event) {
         var track = body.querySelector(".tvg-track");
         if (!track || event.touches.length !== 1) return;
-        var dx = (origin - event.touches[0].clientX) / Number(document.documentElement.style.zoom);
+        var dx = (origin - event.touches[0].clientX) / touchScale;
         TVG.offset = Math.max(0, Math.min(full - track.clientWidth, initial + dx));
         apply();
       }, { passive: true });
@@ -1414,7 +1414,7 @@
     var grid = h("div", { cls: "grid" });
     if (!shown.length) grid.appendChild(h("div", { cls: "empty", text: T("empty_group") }));
     lazyList(grid, shown, function (item) { return poster(item, function () { openOne(item); }); }, 50);
-    return h("div", { cls: "scroll-y" }, [h("div", { cls: "page", style: "padding-top:44px" }, [h("div", { cls: "hint", style: "margin:0 0 8px 12px", text: T("hold_hint") }), pills, grid])]);
+    return h("div", { cls: "scroll-y" }, [h("div", { cls: "page", style: "padding-top:44px" }, [h("div", { cls: "hint", style: "margin:0 0 8px 12px", text: T("hold_hint") }), scopedSearchButton(kind === "movies" ? "movie" : "series", kind), pills, grid])]);
   }
   function moviesScreen() { return gridScreen("movies", S.shelves.movies, S.shelves.movieGroups, openDetail); }
   function seriesListScreen() { return gridScreen("series", S.shelves.series, S.shelves.seriesGroups, openSeries); }
@@ -1503,47 +1503,52 @@
   }
 
   // ---- search: titles and the tv guide
-  var query = "", searchTimer = null;
+  var query = "", searchTimer = null, searchScope = "", searchFrom = "", searchGeneration = 0;
+  function scopedSearchButton(kind, page) {
+    return pill(T("nav_search"), false, function () {
+      clearTimeout(searchTimer);
+      query = ""; searchScope = kind; searchFrom = page;
+      S.page = "search"; render();
+      focus(app.querySelector('[data-key="search"]'));
+    }, "category-search");
+  }
   function searchScreen() {
-    var field = input(query, T("search_hint"), function (v) { query = v; clearTimeout(searchTimer); searchTimer = setTimeout(fill, 300); }, { key: "search", style: "width:1000px" });
+    var field = input(query, T("search_hint"), function (v) { query = v; round++; clearTimeout(searchTimer); searchTimer = setTimeout(fill, 300); }, { key: "search", style: "width:100%;max-width:1000px" });
     var results = h("div", { style: "margin-top:28px" });
-    var round = 0;
+    var round = 0, generation = ++searchGeneration;
+    var scopePairs = [["", "all"], ["movie", "nav_movies"], ["series", "nav_series"], ["live", "nav_live"]];
+    var filters = h("div", { cls: "scroll-x", style: "padding:12px 8px" }, scopePairs.map(function (pair) {
+      return pill(T(pair[1]), searchScope === pair[0], function () {
+        clearTimeout(searchTimer); searchScope = pair[0];
+        render(); restoreFocus("search-scope-" + pair[0]);
+      }, "search-scope-" + pair[0]);
+    }));
     // Films, series and channels each get their own row: one list of the first 60 hits used to fill up with
     // channels (they come first in the library), so films and series were never found.
-    var KEEP = 300, SHOW = 30;
+    var SHOW = 30;
     function fill() {
       // the whole library is searched in pieces of 8,000, so typing stays smooth with a huge library
-      var mine = ++round, w = Catalog.words(query), all = S.shelves.all, at = 0;
+      var mine = ++round, w = Catalog.words(query), q = w.join(" "), all = searchScope === "movie" ? S.shelves.movies
+        : searchScope === "series" ? S.shelves.series : searchScope === "live" ? S.shelves.live : S.shelves.all, at = 0;
       var found = { movie: [], series: [], live: [] }, counts = { movie: 0, series: 0, live: 0 };
       if (!w.length) return show(found, counts);
       (function piece() {
-        if (mine !== round) return;
+        if (mine !== round || generation !== searchGeneration || S.page !== "search") return;
         var end = Math.min(all.length, at + 8000);
         for (; at < end; at++) {
           var item = all[at], bucket = found[item.kind];
           if (!bucket || !Catalog.matches(item, w)) continue;
           counts[item.kind]++;
-          if (bucket.length < KEEP) bucket.push(item);
+          Catalog.keepSearchHit(bucket, item, q, SHOW);
         }
         if (at < all.length) setTimeout(piece, 0); else show(found, counts);
       })();
-    }
-    /** Best first: titles that start with what you typed, then whole words, then the best rated. */
-    function ranked(items) {
-      var q = query.trim().toLowerCase();
-      function score(item) {
-        var t = String(item.title || "").toLowerCase();
-        return (t.indexOf(q) === 0 ? 2 : (" " + t).indexOf(" " + q) >= 0 ? 1 : 0) * 100 + (item.rating || 0);
-      }
-      return items.map(function (item, n) { return { item: item, score: score(item), n: n }; })
-        .sort(function (a, b) { return b.score - a.score || a.n - b.n; })
-        .slice(0, SHOW).map(function (x) { return x.item; });
     }
     function show(found, counts) {
       results.innerHTML = "";
       var any = counts.movie + counts.series + counts.live;
       [["movie", "nav_movies"], ["series", "nav_series"], ["live", "nav_live"]].forEach(function (pair) {
-        var kind = pair[0], best = ranked(found[kind]);
+        var kind = pair[0], best = found[kind].map(function (hit) { return hit.item; });
         if (!best.length) return;
         var cards = best.map(function (item) {
           if (kind === "live") return wide(item, function () { playChannel(item, best); });
@@ -1554,7 +1559,7 @@
       });
       if (pendingSearchPoint) setTimeout(function () { if (document.body.contains(results) && restoreNavigation(pendingSearchPoint)) pendingSearchPoint = null; }, 0);
       var found_ = any;
-      if (query.trim().length >= 3) {
+      if (!searchScope && query.trim().length >= 3) {
         var tv = h("div", { cls: "search-tv" }, [h("h2", { text: T("on_tv") })]);
         results.appendChild(tv);
         var status = h("div", { cls: "empty", text: T("guide_loading") });
@@ -1564,7 +1569,7 @@
           if (!url) return { ok: false, hits: [] };
           return work({ type: "gsearch", url: url, query: asked, scope: scope });
         }).then(function (answer) {
-          if (asked !== query) return;
+          if (asked !== query || searchScope || !document.body.contains(tv) || scope !== catalogueScope(sourceId)) return;
           var hits = (answer.hits || []).map(function (h) { return { channel: find(h.channel), program: h.program }; }).filter(function (h) { return h.channel; });
           status.textContent = !answer.ok ? T(xmltv.state === "big" ? "guide_too_big" : "no_guide_search") : hits.length ? "" : T("no_results");
           hits.forEach(function (hit) {
@@ -1576,7 +1581,7 @@
       } else if (query.trim() && !found_) results.appendChild(h("div", { cls: "empty", text: T("no_results") }));
     }
     fill();
-    return h("div", { cls: "scroll-y" }, [h("div", { cls: "page" }, [field, results])]);
+    return h("div", { cls: "scroll-y" }, [h("div", { cls: "page" }, [field, filters, results])]);
   }
 
   function resetSourceView(items) {
@@ -1586,7 +1591,7 @@
     TVG.group = "\u0000all"; TVG.day = 0; TVG.offset = null; TVG.jump = null; liveGroup = null; gridGroup = { movies: "\u0000all", series: "\u0000all" };
     S.error = S.step = ""; S.more = S.loading = S.choosing = false;
     S.items = items || []; S.page = "discover"; S.series = S.detail = S.guideFor = null;
-    returnPoint = pendingSearchPoint = null; query = ""; buildShelves();
+    returnPoint = pendingSearchPoint = null; query = ""; searchScope = searchFrom = ""; buildShelves();
     if (items) { render(); focusFirst(".main"); }
     else loadCatalogue();
   }
@@ -1832,7 +1837,7 @@
     var mem = performance.memory, sh = S.shelves, lines = [
       "Zono for LG TV " + VERSION + " · " + platform(),
       "browser: " + navigator.userAgent,
-      "screen: " + window.innerWidth + "x" + window.innerHeight + " · zoom " + (document.documentElement.style.zoom || "1"),
+      "screen: " + window.innerWidth + "x" + window.innerHeight + " · zoom " + (touch ? touchScale : (document.documentElement.style.zoom || "1")),
       "running: " + Math.round((Date.now() - STARTED) / 60000) + " min · page: " + where(),
       mem ? "memory: " + Math.round(mem.usedJSHeapSize / 1048576) + " MB used of " + Math.round(mem.jsHeapSizeLimit / 1048576) + " MB" : "memory: (unknown)",
       "provider: " + (S.source ? S.source.type : "none") + " · library: " + S.items.length + " items, " + sh.live.length + " channels, " + sh.movies.length + " films, " + sh.series.length + " series, " + sh.liveGroups.length + " channel groups",
@@ -2021,7 +2026,11 @@
     if (S.guideFor) { S.guideFor = null; leaveDetail(); return; }
     if (S.detail) { S.detail = null; leaveDetail(); return; }
     if (S.series) { S.series = null; leaveDetail(); return; }
-    if (S.source && !S.choosing && S.page !== "discover") { S.page = "discover"; render(); focusFirst(".menu .sel"); return; }
+    if (S.source && !S.choosing && S.page === "search" && searchFrom) {
+      S.page = searchFrom; searchScope = searchFrom = ""; query = "";
+      clearTimeout(searchTimer); render(); restoreFocus("category-search"); return;
+    }
+    if (S.source && !S.choosing && S.page !== "discover") { S.page = "discover"; searchScope = searchFrom = ""; render(); focusFirst(".menu .sel"); return; }
     // the first screen: ask before closing (what LG and Google ask of TV apps)
     sheet({ title: T("exit_q"), items: [
       { label: T("cancel"), go: closeSheet },
@@ -2636,17 +2645,28 @@
   });
 
   // ------------------------------------------------------------------ go
+  // Keep the viewport itself unscaled. A fixed-size root combined with a late viewport
+  // switch can make WebView report its oversized content width instead of its window.
+  var touchScale = 1;
   function fit() {
     if (touch) {
-      var root = document.documentElement;
-      var width = window.innerWidth, height = window.innerHeight;
-      var narrow = width < 900;
+      var root = document.documentElement, body = document.body;
+      var viewport = window.visualViewport;
+      var width = root.clientWidth, height = root.clientHeight;
+      if (viewport && Math.abs(viewport.scale - 1) < 0.01) {
+        width = Math.min(width, viewport.width);
+        height = Math.min(height, viewport.height);
+      }
+      if (!(width > 0 && height > 0)) return;
+      var narrow = width < 720;
       var design = width < 550 ? 760 : narrow ? 1080 : 1600;
       root.classList.toggle("compact", narrow);
       root.classList.toggle("phone-layout", design === 760);
-      root.style.zoom = String(width / design);
-      root.style.width = design + "px";
-      root.style.height = Math.floor(height * design / width) + "px";
+      touchScale = width / design;
+      body.style.width = design + "px";
+      body.style.height = Math.floor(height / touchScale) + "px";
+      // Transform the content, not the root; overlays are anchored to this canvas.
+      body.style.transform = "scale(" + touchScale + ")";
       return;
     }
     var scale = window.innerWidth / 1920;
@@ -2718,7 +2738,10 @@
     });
   }
   window.addEventListener("resize", fit);
+  if (touch && window.visualViewport) window.visualViewport.addEventListener("resize", fit);
   fit();
+  // Re-measure once layout has settled, including window insets and desktop-mode taskbars.
+  if (touch) requestAnimationFrame(fit);
   pickLanguage();
   start();
   setInterval(checkReminders, 15000);

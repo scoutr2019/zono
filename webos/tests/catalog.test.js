@@ -121,3 +121,40 @@ test("chosen countries first", () => {
   assert.deepEqual(sh.newMovies.map((i) => i.title), ["B", "A"], "own countries first, then the rest");
   assert.deepEqual(C.shelves(items, false, []).live.map((i) => i.title), ["TF1", "VRT 1", "NPO 1", "Canvas"], "no choice: provider order");
 });
+
+// The previous first-300 cutoff excluded the exact or best result from large libraries.
+test("search retains the best 30 across a large catalogue", () => {
+  const best = [], query = "zoekproef";
+  const items = Array.from({length: 60000}, (_, i) => ({id: i, title: "Een zoekproef " + i, rating: 9}));
+  items.push({id: "prefix", title: "Zoekproef vervolg", rating: 10}, {id: "exact", title: "Zoekproef", rating: 0});
+  for (const item of items) {
+    assert(C.matches(item, C.words(query)));
+    C.keepSearchHit(best, item, query, 30);
+    assert(best.length <= 30);
+  }
+  assert.deepEqual(best.slice(0, 3).map(hit => hit.item.id), ["exact", "prefix", 0]);
+  assert.deepEqual(best.slice(2).map(hit => hit.item.id), Array.from({length: 28}, (_, i) => i));
+});
+
+test("catalogue search ignores Latin accents and repeated spaces", () => {
+  const title = { title: "L'Été à Bruges", raw: "FR: L'Été à Bruges" };
+  assert.ok(C.matches(title, C.words("ete bruges")));
+  assert.ok(C.matches({ title: "Eén" }, C.words("een")));
+  assert.ok(C.matches({ title: "Cafe\u0301" }, C.words("CAFÉ")));
+  assert.ok(C.matches({ title: "München" }, C.words("munchen")));
+  assert.ok(!C.matches(title, C.words("ete paris")));
+  const best = [];
+  C.keepSearchHit(best, { title: "L'Été à Bruges extra", rating: 10 }, C.words("l'ete   a bruges").join(" "), 30);
+  C.keepSearchHit(best, title, C.words("l'ete   a bruges").join(" "), 30);
+  assert.equal(best[0].item, title);
+});
+
+test("accent folding on older TV engines without String.normalize", () => {
+  const vm = require("node:vm");
+  const ctx = vm.createContext({ module: { exports: {} } });
+  vm.runInContext("String.prototype.normalize = undefined;", ctx);
+  vm.runInContext(require("node:fs").readFileSync(require.resolve("../js/catalog.js"), "utf8"), ctx);
+  const old = ctx.module.exports;
+  assert.ok(old.matches({ title: "München à vélo" }, old.words("munchen velo")));
+  assert.ok(old.matches({ title: "Eén" }, old.words("een")));
+});
