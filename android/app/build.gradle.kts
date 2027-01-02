@@ -17,8 +17,8 @@ android {
         applicationId = "be.zono.tv"
         minSdk = 24
         targetSdk = 36
-        versionCode = 20
-        versionName = "2.8.2"
+        versionCode = 21
+        versionName = "2.8.3"
         manifestPlaceholders["appLabel"] = "@string/app_name"
     }
     sourceSets["main"].assets.srcDir(webAssets)
